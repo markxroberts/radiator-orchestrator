@@ -109,6 +109,25 @@ def schedule_schema(existing=None):
     schema[vol.Optional("early_start_enable", description={"suggested_value":old.get("early_start_enable")})] = boolean
     schema[vol.Required("enable_schedule", default=old.get("enable_schedule", False))] = bool
     schema[vol.Required("night_frost_target", default=old.get("night_frost_target", 8.0))] = vol.All(vol.Coerce(float),vol.Range(min=4,max=18))
+    # A separate opt-in weather adjustment. The existing outdoor sensor is
+    # configured under Presence; missing data preserves normal room targets.
+    schema[vol.Required("mild_weather_daytime_enabled",
+            default=old.get("mild_weather_daytime_enabled", False))] = bool
+    schema[vol.Required("mild_weather_start_c",
+            default=old.get("mild_weather_start_c", 10.0))] = vol.All(
+                vol.Coerce(float), vol.Range(min=5, max=22))
+    schema[vol.Required("mild_weather_stop_c",
+            default=old.get("mild_weather_stop_c", 8.0))] = vol.All(
+                vol.Coerce(float), vol.Range(min=4, max=18))
+    schema[vol.Required("mild_weather_confirmation_minutes",
+            default=old.get("mild_weather_confirmation_minutes", 15))] = vol.All(
+                vol.Coerce(int), vol.Range(min=5, max=60))
+    schema[vol.Required("mild_weather_reduction_c",
+            default=old.get("mild_weather_reduction_c", 0.5))] = vol.All(
+                vol.Coerce(float), vol.Range(min=0.1, max=1.0))
+    schema[vol.Required("mild_weather_target_floor_c",
+            default=old.get("mild_weather_target_floor_c", 20.0))] = vol.All(
+                vol.Coerce(float), vol.Range(min=18, max=22))
     return vol.Schema(schema)
 
 

@@ -18,6 +18,7 @@ from .ems_monitor import EMSMonitor
 from .low_demand import LowDemandGate
 from .flow_temperature import FlowTemperatureController
 from .selected_burner_power import SelectedBurnerPowerController
+from .mild_weather import MildWeatherController
 from .cycle_monitor import cycle_source, binary_state
 from .demand_grace import retained_call_seconds
 from .linked_heating import morning_window, evening_window, preheat_allowance, preheat_authorisation
@@ -79,6 +80,10 @@ class Room:
     last_valid_sensor_target: float | None = None
     sensor_grace_reason: str | None = None
     sensor_grace_remaining_seconds: int = 0
+    # Kept across evaluations for hysteresis; reset if actual demand cools.
+    weather_adjusted: bool = False
+    weather_reduction_c: float = 0.0
+    weather_original_target_c: float | None = None
 
 
 class HeatingController:
@@ -88,6 +93,8 @@ class HeatingController:
         self.settings = settings
         self.ems = EMSMonitor(settings)
         self.low_demand = LowDemandGate()
+        self.mild_weather = MildWeatherController()
+        self.mild_weather.apply_settings(settings)
         self.flow_temperature = FlowTemperatureController(self)
         self.selected_burner_power = SelectedBurnerPowerController(self)
         self._last_flow_protected = True
@@ -190,6 +197,8 @@ class HeatingController:
             "boiler_requested": self.boiler_requested,
             "low_demand_status": self.low_demand.status,
             "low_demand_suppressed": self.low_demand.suppressed,
+            "mild_weather_status": self.mild_weather.status,
+            "mild_weather_adjusted_rooms": tuple(self.mild_weather.adjusted_rooms),
             "boiler_requesting_rooms": tuple(name for name, room in self.rooms.items()
                                               if room.demand and room.effective_primary),
             "boiler_on": self.boiler_on,
@@ -256,7 +265,9 @@ class HeatingController:
                     "trv_compensation_status": room.trv_compensation_status,
                     "trv_internal_temperature_c": room.trv_internal_temperature,
                     "trv_setpoint_c": room.trv_target,
-                    "temporary_override_c": room.manual_override_target})
+                    "temporary_override_c": room.manual_override_target,
+                    "mild_weather_original_target_c": room.weather_original_target_c,
+                    "mild_weather_reduction_c": room.weather_reduction_c})
             else:
                 details = {"previous": previous.get(key)}
                 if key.startswith("boiler"):
@@ -937,6 +948,9 @@ class HeatingController:
             # Read all room sensors first; evaluate linked rooms in a second
             # pass so configuration order cannot affect bathroom decisions.
             outside = temperature(self.hass.states.get(self.settings.get("outdoor_temperature")))
+            # Uses the existing configured outdoor sensor. Default OFF, never
+            # creates heating requests, and fails open if the sensor disappears.
+            self.mild_weather.observe(outside, self.settings, now)
             minute_now = now_local.hour * 60 + now_local.minute
             snapshots = {}
             for room in self.rooms.values():
@@ -1113,7 +1127,28 @@ class HeatingController:
                         and (not holiday_return_active or self._holiday_return_room_authorisation(room)[0])):
                     goal = room.manual_override_target
                     room.target_reason = "temporary_thermostat_override"
-                room.effective_target = goal
+                # Only an already-warm, normally scheduled living room can
+                # receive the optional gentle daytime reduction. The original
+                # target, all effective targets and resulting heat calls are
+                # independently recorded by the new history sensors.
+                room.weather_original_target_c = goal
+                adjusted_goal, reduction = self.mild_weather.target_for(
+                    room, goal, protected=(
+                        not self.settings.get("enable_schedule", False)
+                        or not self.house_present or self.away or self.summer
+                        or self.holiday_active or holiday_return_active
+                        or self.preheating or self.work_preheating or nighttime
+                        or morning_pre or morning_hold
+                        or evening_pre or evening_hold
+                        or self._enabled(self.settings.get("holiday_at_home"))
+                        or window is not None and window.state == STATE_ON
+                        or bool(conf.get("window")) and (
+                            window is None or window.state not in (STATE_ON, STATE_OFF))
+                    ))
+                room.effective_target = adjusted_goal
+                room.weather_adjusted = reduction > 0
+                room.weather_reduction_c = reduction
+                goal = adjusted_goal
                 # An MQTT/Zigbee2MQTT restart can briefly make multiple room
                 # inputs unavailable simultaneously. Preserve only recently
                 # proven *existing* demand for 60s. Confirmed window-open,
