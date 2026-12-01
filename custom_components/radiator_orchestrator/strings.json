@@ -124,7 +124,7 @@
       },
       "schedule": {
         "title": "Heating schedule and target helpers",
-        "description": "Choose your existing input_datetime and input_number helpers. Unselected values use built-in defaults. Scheduling is off by default.",
+        "description": "Optional weather-aware target reduction affects only already-warm occupied living rooms during weekday daytime, and protects cold rooms, bathrooms, bedrooms, overrides and preheating. Uses the outdoor temperature entity configured in Presence settings.",
         "data": {
           "weekday_morning": "Weekday heating on (input_datetime)",
           "weekday_work": "Leave for work (input_datetime)",
@@ -143,7 +143,13 @@
           "bathroom_day_target": "Bathroom daytime target (input_number)",
           "enable_schedule": "Enable automatic schedule",
           "night_frost_target": "Night frost-protection temperature (°C)",
-          "early_occupancy_from": "Earliest occupancy-triggered morning heating (input_datetime, default 04:00)"
+          "early_occupancy_from": "Earliest occupancy-triggered morning heating (input_datetime, default 04:00)",
+          "mild_weather_daytime_enabled": "Enable mild-weather daytime adjustment for already-warm living rooms (off by default)",
+          "mild_weather_start_c": "Enable after outdoor temperature reaches (°C)",
+          "mild_weather_stop_c": "Disable when outdoor temperature falls to (°C)",
+          "mild_weather_confirmation_minutes": "Confirm sustained mild weather for (minutes)",
+          "mild_weather_reduction_c": "Maximum daytime living-room target reduction (°C)",
+          "mild_weather_target_floor_c": "Never reduce a room target below (°C)"
         }
       },
       "presence": {
