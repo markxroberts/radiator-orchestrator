@@ -22,6 +22,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
         "peak_flow_c", "min_observed_burner_power_pct", "observed_flow_rise_c"
     ))
     entities.append(LowDemandStatusSensor(ctrl))
+    entities.append(MildWeatherStatusSensor(ctrl))
+    # Four numeric, long-term-statistics-friendly traces per radiator room.
+    # Rather than relying on a reason's change-only attributes, Recorder can
+    # now compare room temperature, target, PID call and primary contribution.
+    entities.extend(RoomHeatingTraceSensor(ctrl, name, key)
+                    for name in ctrl.rooms for key in (
+                        "temperature", "target", "demand", "primary_call"))
     entities.append(FlowTemperatureStatusSensor(ctrl))
     entities.append(SelectedBurnerPowerStatusSensor(ctrl))
     entities.append(DiagnosticHistorySensor(ctrl))
@@ -35,6 +42,105 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entities.extend(EMSNumericSensor(ctrl, key) for key in EMS_NUMERIC if key in ctrl.ems.sources)
         entities.extend(EMSTextSensor(ctrl, key) for key in EMS_TEXT if key in ctrl.ems.sources)
     async_add_entities(entities)
+
+class MildWeatherStatusSensor(HeatFlowEntity, SensorEntity):
+    """Explain mild-weather target adjustment without modifying HA helpers."""
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:weather-sunny"
+
+    def __init__(self, ctrl):
+        self.ctrl = ctrl
+        self._attr_name = "Mild Weather Daytime Adjustment"
+        self._attr_unique_id = f"{ctrl.entry.entry_id}_mild_weather_status"
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self.ctrl.subscribe(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        return self.ctrl.mild_weather.status
+
+    @property
+    def extra_state_attributes(self):
+        w = self.ctrl.mild_weather
+        s = self.ctrl.settings
+        return {
+            "enabled": bool(s.get("mild_weather_daytime_enabled", False)),
+            "active": w.active,
+            "outdoor_temperature_c": w.last_outside_c,
+            "adjusted_rooms": list(w.adjusted_rooms),
+            "start_above_c": s.get("mild_weather_start_c", 10),
+            "stop_below_c": s.get("mild_weather_stop_c", 8),
+            "confirmation_minutes": s.get("mild_weather_confirmation_minutes", 15),
+            "maximum_reduction_c": s.get("mild_weather_reduction_c", 0.5),
+            "minimum_target_c": s.get("mild_weather_target_floor_c", 20),
+            "activations_since_reload": w.adjustment_count,
+            "policy": "Already-warm occupied daytime living rooms only; no bedroom or bathroom changes",
+        }
+
+
+class RoomHeatingTraceSensor(HeatFlowEntity, SensorEntity):
+    """Numeric HA Recorder traces per room, including 0/1 heat demand.
+
+    Source values are from the SAME HeatFlow evaluation as the controller
+    boiler decision. StateClass.MEASUREMENT supports 5-min HA statistics and
+    future cross-correlation with gas consumption and outdoor temperature.
+    """
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, ctrl, room_name, key):
+        self.ctrl = ctrl
+        self.room_name = room_name
+        self.key = key
+        names = {
+            "temperature": "Measured Heating Temperature",
+            "target": "Effective Heating Target",
+            "demand": "Heat Demand 0-1",
+            "primary_call": "Primary Boiler Call 0-1",
+        }
+        self._attr_name = f"{room_name} {names[key]}"
+        self._attr_unique_id = f"{ctrl.entry.entry_id}_room_history_{room_name}_{key}"
+        self._attr_icon = "mdi:thermometer" if key in ("temperature","target") else "mdi:radiator"
+        if key in ("temperature", "target"):
+            self._attr_native_unit_of_measurement = "°C"
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self.ctrl.subscribe(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        r = self.ctrl.rooms[self.room_name]
+        if self.key == "temperature":
+            return round(r.measured, 2) if r.measured is not None else None
+        if self.key == "target":
+            return round(r.effective_target, 2) if r.weather_original_target_c is not None else None
+        if self.key == "demand":
+            return int(bool(r.demand))
+        return int(bool(r.demand and r.effective_primary))
+
+    @property
+    def extra_state_attributes(self):
+        r = self.ctrl.rooms[self.room_name]
+        return {
+            "room_name": self.room_name,
+            "primary": bool(r.effective_primary),
+            "demand_reason": r.demand_reason,
+            "target_reason": r.target_reason,
+            "schedule_phase": r.schedule_phase,
+            "block_reason": r.blocked_reason,
+            "raw_room_demand": bool(r.demand),
+            "raw_primary_call": bool(r.demand and r.effective_primary),
+            "boiler_requested_after_low_demand_gate": bool(self.ctrl.boiler_requested),
+            "boiler_relay_on": bool(self.ctrl.boiler_on),
+            "normal_target_before_weather_c": r.weather_original_target_c,
+            "mild_weather_reduction_c": r.weather_reduction_c,
+            "sensor_dropout_grace": r.sensor_grace_reason,
+        }
+
 
 class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
     """Read-only, recorder-friendly demand indicators.
