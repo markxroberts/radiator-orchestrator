@@ -1,23 +1,32 @@
-# HeatFlow v0.7.21 — renew temporary Worcester Bosch HT3/EMS-ESP commands
+# HeatFlow v0.7.22 — per-room heating history and opt-in mild-weather comfort control
 
-The Worcester Bosch Greenstar Highflow 440CDi ErP accepts selected CH flow-temperature commands, but its `selflowtemp` request **expires after approximately 60 seconds**. The selected maximum burner power (`selburnpow`, not actual modulation or `burnmaxpower`) may likewise revert after about **five minutes**. A one-time write cannot sustain either setting.
+## Read-only per-room diagnostics (enabled automatically)
 
-**Selected CH flow temperature (existing opt-in experiment)**
+Every configured radiator room now has **four new numeric entities**, published as part of HeatFlow Controller:
 
-- Renews an established, actively required 65°C/70°C CH target at most every **40 seconds**, on an independent 20-second maintenance check. Reassertion of the SAME target is distinct from reducing to a NEW target: the original 3-minute low-demand confirmation and 10-minute interval between reductions remain.
-- A return to the captured baseline (normally 75°C) after an earlier command is treated as an expected expiry, not a user intervention. Unexplained third-party values must persist at least 180 seconds outside known DHW activity before HeatFlow relinquishes control. DHW-related 53°C/85°C excursions pause adjustments rather than causing an immediate permanent fault.
-- No temperature command is sent while the DHW-active, charging or three-way-valve signals indicate DHW use or are unavailable. Baseline capture also waits for those signals to be safely OFF. Existing protections for CH demand, comfort, sensor loss, preheat and high observed flow remain in force.
-- Existing baseline-ownership journal and safe restore-on-disable/unload/restart protections are retained. An uncertain write latches a fault without unbounded retries. The diagnostic **Experimental CH Flow Temperature** now exposes successful renewals and expected setpoint reversions.
+- **[Room] Measured Heating Temperature** (°C) — the precise external room sensor reading used by HeatFlow, or unavailable when the sensor is missing
+- **[Room] Effective Heating Target** (°C) — the target after schedule, occupancy, preheat, setback, explicit overrides and any optional mild-weather adjustment
+- **[Room] Heat Demand 0-1** — whether the room PID is requesting heat, even when a secondary radiator cannot independently start the boiler
+- **[Room] Primary Boiler Call 0-1** — whether this room is an effective primary radiator currently requesting heat, *before* the low-demand gate
 
-**Selected maximum burner power (separate optional control)**
+These numeric entities expose `state_class: measurement` for Home Assistant Recorder's five-minute statistics and long-term correlation with boiler CH starts, heating-call duration, outdoor temperature and smart-meter gas usage. They carry the schedule phase, room demand/target reasons, original unadjusted target, weather reduction, primary role and boiler request/relay outcome as attributes.
 
-- Under **HeatFlow → Configure → Boiler settings**, explicitly enable **Maintain selected maximum burner power during CH**, select **`number.boiler_selburnpow`** and set a target (default **90%**). **OFF by default:** upgrading does not modify burner power.
-- On a valid CH heating request with independent DHW signals known OFF, this requests the selected **maximum** burner power percentage, renewing at most every **240 seconds** (four minutes), faster than the observed five-minute expiry.
-- It does **not** command actual burner modulation, permanent `number.boiler_burnmaxpower`, pump mode, or DHW operation. It cannot override physical boiler safety systems and should be tested for room warm-up comfort.
-- During DHW it pauses; when CH ends, the option is disabled or HA unloads, it restores its captured initial setting when safe. A durable ownership journal allows conservative restoration on restart. An unexpected persistent third-party edit causes it to relinquish control rather than repeatedly overwrite the new value.
-- A new **Selected Burner Maximum Power Control** diagnostic sensor reports actual, target, captured baseline, renewal count, expected expiries and fault state.
+This fixes a diagnostic limitation: the existing `heating reason` entity's *text* changed only when a reason changed, so it was not a continuous record of each room's demand and target. Recorder's retention rules still apply; existing historical periods before v0.7.22 cannot be reconstructed.
 
-**Experimental caution:** No live boiler commands were issued in preparing this update. Both controls require explicit enabling and correctly selected EMS-ESP entities. Use the independent readbacks and the CH Starts per HeatFlow Demand Hour sensor to judge whether cycling and room warm-up improve. In particular, lowering CH flow temperature may reduce radiator heat output and worsen low-load cycling.
+## Optional mild-weather daytime adjustment
 
-Update through HACS to **v0.7.21** and restart Home Assistant to initialise the new lease-renewal timers.
+Default **OFF**. Under **HeatFlow → Configure → Heating schedule and targets**, enable **mild-weather daytime adjustment** to test a deliberately limited change:
+
+- Uses the outdoor temperature sensor already selected under **Presence**; requires at least **15 minutes above 10°C**, turns back off at **8°C** (2°C hysteresis). Outages or invalid readings restore ordinary targets
+- Affects **only living rooms** in the *weekday daytime schedule*, when actually occupied (or in their established occupancy grace / no per-room occupancy sensor), house present, **already within 0.3°C of normal target**
+- Reduces their effective heating target by **at most 0.5°C**, never below **20°C** by default. Once adjusted, the room must cool more than **0.75°C below its original target** before the original target is restored, preventing tiny sensor fluctuations from constantly switching targets
+- Leaves bedrooms, bathrooms, guest/holiday/work return, morning/evening warm-up, explicit temporary thermostat overrides, night-time and weekend comfort, absent/away/summer and open-window conditions unchanged
+- A room that is materially cold still gets its **full original heating target** even on a warm day. This is not a weather-compensation change to boiler water temperature, which remains controlled by the existing optional EMS-ESP flow experiment
+- The **Mild Weather Daytime Adjustment** diagnostic reports outdoor temperature, state, affected rooms and configuration; each room's effective target and `mild_weather_reduction_c` are recorded separately
+
+**Evaluation:** With the experiment initially disabled, collect baseline room-demand histories; then enable it if desired, and compare CH starts/demand-hour, gas kWh and actual room temperatures over comparable weather and occupied hours. This experiment cannot guarantee gas savings; excessive short cycling may persist when too few emitters accept heat.
+
+## Safety and compatibility
+
+No change to current targets, existing room/heating schedules, occupancy semantics, minimum relay on/off periods, DHW, flow-temperature command renewal, burner maximum power, summer/holiday, TRV PID settings or sensor-loss protection **unless you explicitly enable the weather adjustment**. All existing options carry forward. No live boiler controls or room settings were changed while preparing the release.
 
