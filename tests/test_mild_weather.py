@@ -140,7 +140,10 @@ async def test_evening_and_weekend_schedules_remain_untouched(house):
     clock[0] = clock[0].replace(hour=13)
     ha.states.set("binary_sensor.workday", "off")
     await ctrl.async_evaluate()
-    assert ctrl.rooms["lounge"].effective_target == 21
+    # Weekend morning has its own normal 20C schedule, not weekday 21C.
+    assert ctrl.rooms["lounge"].schedule_phase == "morning"
+    assert ctrl.rooms["lounge"].effective_target == 20
+    assert ctrl.rooms["lounge"].weather_reduction_c == 0
 
 
 @pytest.mark.asyncio
