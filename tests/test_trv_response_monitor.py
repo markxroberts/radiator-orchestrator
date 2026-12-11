@@ -118,6 +118,10 @@ async def test_monitor_is_observational_and_does_not_change_boiler_calls(house):
     assert ctrl.trv_response.results["bed_a"].status == "confirming_closed"
     # Pass the confirmation period using a pure monitor call. No relay action.
     ctrl.trv_response._candidate["bed_a"] = ("closed_despite_command", -100000)
+    # The lightweight HA service stub replaces climate attributes on write.
+    # Recreate the real TRV local-temperature report before the next tick.
+    reported_target = ha.states.get("climate.bed_a").attributes["temperature"]
+    ha.states.set("climate.bed_a", "heat", temperature=reported_target, current_temperature=20)
     await ctrl.async_evaluate()
     assert ctrl.trv_response.results["bed_a"].confirmed_fault
     assert ctrl.boiler_requested
