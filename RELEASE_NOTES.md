@@ -1,4 +1,4 @@
-## 0.7.23 — Optional read-only TRV response diagnostics
+## HeatFlow v0.7.23 — Optional read-only TRV response diagnostics
 
 Per-room optional valve-position sensor; 15-minute confirmation for a commanded-open-but-closed valve, unacknowledged TRV setpoint, or unavailable TRV. Explicit stale-data and locally-satisfied statuses; per-room status sensor and responsive radiator count. No boiler arbitration or TRV command changes.
 
