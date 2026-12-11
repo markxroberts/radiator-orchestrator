@@ -1,4 +1,6 @@
-## TRV response monitor (v0.7.23, read-only)
+# HeatFlow v0.7.23 — read-only TRV response monitoring
+
+## TRV response monitor
 
 For each radiator with a supported position sensor, go to **HeatFlow → Configure →
 Edit room** and select **TRV valve-position sensor** (for example
