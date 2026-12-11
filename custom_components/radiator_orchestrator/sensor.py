@@ -15,7 +15,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("preheat_source", "Preheat Calculation Method"),
         ("room_status", "Room Heating Summary"),
     )]
-    entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted"))
+    entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted", "responsive"))
+    entities.extend(RoomTRVResponseSensor(ctrl, name) for name in ctrl.rooms)
     entities.append(CHCycleLastDurationSensor(ctrl))
     entities.append(CHCyclePerformanceSensor(ctrl))
     entities.extend(CHCycleObservationSensor(ctrl, key) for key in (
@@ -159,6 +160,7 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
             "active": "Active Radiator Demand Count",
             "primary": "Primary Radiator Demand Count",
             "weighted": "Radiator Demand Proxy",
+            "responsive": "Responsive Radiator Demand Count",
         }[key]
         self._attr_icon = "mdi:radiator"
 
@@ -172,6 +174,8 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
             return sum(bool(r.demand) for r in rooms)
         if self.key == "primary":
             return sum(bool(r.demand and r.effective_primary) for r in rooms)
+        if self.key == "responsive":
+            return sum(bool(result.responsive) for result in self.ctrl.trv_response.results.values())
         # Temperature deficit proxy only: radiator capacities are not known.
         # Keep this observational and do not feed it into boiler control.
         return round(sum(
@@ -182,11 +186,51 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key == "responsive":
+            records = list(self.ctrl.trv_response.results.values())
+            return {
+                "monitoring_mode": "read_only",
+                "meaning": "Calling radiators with a fresh, reported valve opening above 5%; not kW",
+                "configured_calling": sum(r.requested_heat and r.position_sensor is not None for r in records),
+                "confirmed_faults": sum(r.confirmed_fault for r in records),
+                "unconfirmed_or_unavailable": sum(r.requested_heat and r.position_sensor is not None
+                    and not r.responsive for r in records),
+            }
         return {
             "monitoring_mode": "read_only",
             "meaning": "Room heating requests, not confirmed valve openings"
             if self.key != "weighted" else
             "Sum of positive target-minus-measured deficits in calling rooms; not kW",
+        }
+
+
+class RoomTRVResponseSensor(HeatFlowEntity, SensorEntity):
+    """Per-room status only; no influence on heat calls or TRV writes."""
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:radiator"
+
+    def __init__(self, ctrl, room_name):
+        self.ctrl = ctrl
+        self.room_name = room_name
+        self._attr_name = f"{room_name} TRV Response"
+        self._attr_unique_id = f"{ctrl.entry.entry_id}_room_trv_response_{room_name}"
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self.ctrl.subscribe(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        result = self.ctrl.trv_response.results.get(self.room_name)
+        return result.status if result is not None else "not_evaluated"
+
+    @property
+    def extra_state_attributes(self):
+        result = self.ctrl.trv_response.results.get(self.room_name)
+        return result.attributes() if result is not None else {
+            "monitoring_mode": "read_only",
+            "position_sensor": self.ctrl.rooms[self.room_name].conf.get("valve_position_sensor"),
+            "confirmed_fault": False,
         }
 
 
