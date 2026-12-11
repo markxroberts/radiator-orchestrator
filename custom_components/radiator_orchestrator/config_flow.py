@@ -75,6 +75,8 @@ def room_schema(existing: dict | None = None, hot_water_only: bool = False):
         vol.Required("trv_internal_temp_compensation", default=old.get("trv_internal_temp_compensation", False)): bool,
         vol.Required("trv_open_margin_c", default=old.get("trv_open_margin_c", 1.5)):
             vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
+        vol.Optional("valve_position_sensor", description={"suggested_value": old.get("valve_position_sensor")}):
+            opt_entity(["sensor"]),
         vol.Required("kp",default=old.get("kp",1.5)): vol.All(vol.Coerce(float),vol.Range(min=0,max=20)),
         vol.Required("ki",default=old.get("ki",0.00015)): vol.All(vol.Coerce(float),vol.Range(min=0,max=0.1)),
         vol.Required("kd",default=old.get("kd",0.0)): vol.All(vol.Coerce(float),vol.Range(min=0,max=100)),

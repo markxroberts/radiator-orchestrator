@@ -13,6 +13,7 @@ from homeassistant.helpers.storage import Store
 from .const import *
 from .pid import PID, clamp
 from .trv_compensation import read_trv_temperature, trv_boosted_setpoint
+from .trv_response import TRVResponseMonitor
 from .dhw_logic import OccupancyHotWater
 from .ems_monitor import EMSMonitor
 from .low_demand import LowDemandGate
@@ -93,6 +94,7 @@ class HeatingController:
         self.settings = settings
         self.ems = EMSMonitor(settings)
         self.low_demand = LowDemandGate()
+        self.trv_response = TRVResponseMonitor()
         self.mild_weather = MildWeatherController()
         self.mild_weather.apply_settings(settings)
         self.flow_temperature = FlowTemperatureController(self)
@@ -1299,6 +1301,19 @@ class HeatingController:
                         room.trv_compensation_status = "disabled"
                 room.trv_target = trv_target
                 await self._write_trv(room, trv_target)
+                position_entity = room.conf.get("valve_position_sensor")
+                self.trv_response.observe(
+                    room.conf["name"],
+                    position_sensor=position_entity,
+                    requested_heat=room.demand,
+                    participating=eligible,
+                    requested_target=room.trv_target,
+                    trv_internal=room.trv_internal_temperature,
+                    trv_state=self.hass.states.get(room.conf["trv"]),
+                    position_state=self.hass.states.get(position_entity) if position_entity else None,
+                    now=now,
+                    now_utc=dt_util.utcnow(),
+                )
             await self._set_relay(self.settings[CONF_HEAT_SWITCH], any_primary, now)
             # True room occupancy is sufficient for a DHW request, even if an
             # away/holiday flag has inadvertently been left on. This is an

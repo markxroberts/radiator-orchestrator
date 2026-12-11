@@ -27,6 +27,10 @@ async def async_setup_entry(hass, entry):
     watch = set()
     for room in settings.get(CONF_ROOMS, []):
         watch.update(v for v in (room.get("temperature"), room.get("occupancy"), room.get("window")) if v)
+        # Read-only valve diagnostics react to TRV and position updates; these
+        # entities are watched only when a position sensor is configured.
+        if room.get("valve_position_sensor"):
+            watch.update((room["trv"], room["valve_position_sensor"]))
     for key in ("weekday_morning", "weekday_work", "weekday_evening", "weekday_bed", "weekend_rise", "weekend_bed", "early_start_time", "early_occupancy_from", "early_start_enable", "morning_target", "evening_target", "bedroom_target", "day_bedroom_target", "bathroom_morning_target", "bathroom_evening_target", "bathroom_day_target"):
         if settings.get(key):
             watch.add(settings[key])

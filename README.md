@@ -1,3 +1,30 @@
+## TRV response monitor (v0.7.23, read-only)
+
+For each radiator with a supported position sensor, go to **HeatFlow → Configure →
+Edit room** and select **TRV valve-position sensor** (for example
+`sensor.study_radiator_position`). The monitor is disabled per room until a
+sensor is selected; no boiler or actuator control changes.
+
+New diagnostic entities:
+
+- **<Room> TRV Response**: `open`, `confirming_closed`,
+  `valve_unresponsive`, `confirming_setpoint_mismatch`,
+  `setpoint_mismatch`, `trv_locally_satisfied`, `position_stale`,
+  `position_unavailable`, `trv_unavailable`, `idle`, or `disabled`.
+  Attributes include the HeatFlow requested setpoint, TRV-reported target and
+  local temperature, valve position, report age, issue duration, and whether a
+  fault has been confirmed.
+- **Responsive Radiator Demand Count**: calling, participating radiators with
+  a **fresh reported opening above 5%**, and attributes for coverage/faults.
+
+Closed valves and setpoint mismatches must persist for **15 minutes** to be
+classified as confirmed. Position states older than **30 minutes** (or with
+unknown freshness) are inconclusive, not evidence of motor failure. Position
+reports are device-provided estimates, **not** mechanical/flow confirmation.
+Neither the diagnostics nor the responsive count affect HeatFlow demand,
+TRV writes, low-demand gating, or relay operation.
+
+
 # HeatFlow v0.7.22 — per-room heating history and opt-in mild-weather comfort control
 
 ## Read-only per-room diagnostics (enabled automatically)
