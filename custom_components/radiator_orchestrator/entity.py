@@ -10,5 +10,5 @@ class HeatFlowEntity(Entity):
             "name": "HeatFlow Controller",
             "manufacturer": "HeatFlow",
             "model": "Central Heating & Hot Water Controller",
-            "sw_version": "0.7.20",
+            "sw_version": getattr(self.ctrl, "integration_version", None),
         }
