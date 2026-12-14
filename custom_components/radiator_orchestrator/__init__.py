@@ -4,6 +4,7 @@ import logging
 from datetime import timedelta
 from homeassistant.const import Platform, EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.loader import async_get_integration
 from .const import DOMAIN, CONF_ROOMS, CONF_HEAT_SWITCH, CONF_HOT_WATER_SWITCH
 from .controller import HeatingController
 from .ems_monitor import EMS_ENABLED, EMS_FIELDS
@@ -15,6 +16,12 @@ PLATFORMS = [Platform.CLIMATE, Platform.SWITCH, Platform.NUMBER, Platform.BINARY
 async def async_setup_entry(hass, entry):
     settings = {**entry.data, **entry.options}
     controller = HeatingController(hass, entry, settings)
+    # Device registry software version must follow the installed integration,
+    # not a separate manually maintained literal in entity.py.
+    integration = await async_get_integration(hass, DOMAIN)
+    controller.integration_version = (
+        str(integration.version) if integration.version is not None else None
+    )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = controller
     await controller.async_initialize()
     async def restore_ems_on_stop(event):
