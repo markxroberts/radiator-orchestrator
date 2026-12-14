@@ -1,3 +1,12 @@
+## HeatFlow v0.7.24 — Read-only TRV monitoring without position telemetry
+
+- Per-room TRV setpoint acknowledgement diagnostics work with Sonoff and Aqara E1 climate entities even when they expose no valve-position sensor.
+- Existing Moes valve-position fault detection remains unchanged; "target reported" does not claim physical valve movement.
+- Conservative heating-progress observation flags possible ineffective heating only after 60 minutes of sustained cold demand, 20 minutes of confirmed CH firing (excluding DHW), valid temperature reporting and less than 0.2°C rise.
+- Two aggregate diagnostics: TRV Reported Target Demand Count and Possible Ineffective Heating Room Count.
+- No changes to boiler commands, PID, TRV write behaviour, safety interlocks or heating targets.
+
+
 ## HeatFlow v0.7.23 — Optional read-only TRV response diagnostics
 
 Per-room optional valve-position sensor; 15-minute confirmation for a commanded-open-but-closed valve, unacknowledged TRV setpoint, or unavailable TRV. Explicit stale-data and locally-satisfied statuses; per-room status sensor and responsive radiator count. No boiler arbitration or TRV command changes.

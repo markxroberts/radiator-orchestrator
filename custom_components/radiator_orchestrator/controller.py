@@ -1314,6 +1314,26 @@ class HeatingController:
                     now=now,
                     now_utc=dt_util.utcnow(),
                 )
+                # Optional position feedback and universal command/comfort
+                # monitoring are read-only. Only confirmed CH firing counts:
+                # no DHW heat or mere relay-demand time is attributed.
+                self.trv_response.assess_heating(
+                    room.conf["name"],
+                    room_temperature=room.measured,
+                    room_target=room.effective_target,
+                    room_temperature_state=self.hass.states.get(room.conf["temperature"]),
+                    ch_firing=(bool(burner_firing and ch_active and not dhw_active
+                                    and any_primary)),
+                    ch_telemetry_available=(
+                        burner_id is not None and ems_ch_id is not None
+                        and binary_state(self.hass.states.get(burner_id)) is not None
+                        and binary_state(self.hass.states.get(ems_ch_id)) is not None
+                        and ems_dhw_id is not None
+                        and binary_state(self.hass.states.get(ems_dhw_id)) is not None
+                    ),
+                    now=now,
+                    now_utc=dt_util.utcnow(),
+                )
             await self._set_relay(self.settings[CONF_HEAT_SWITCH], any_primary, now)
             # True room occupancy is sufficient for a DHW request, even if an
             # away/holiday flag has inadvertently been left on. This is an

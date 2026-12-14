@@ -1,3 +1,42 @@
+# HeatFlow v0.7.24 — Sonoff/Aqara diagnostics without a valve-position sensor
+
+All radiator rooms now get **read-only TRV response monitoring** even if
+**TRV valve-position sensor** is left empty in **HeatFlow → Configure → Edit room**.
+
+- **Moes (position configured):** Existing reported valve-opening checks remain
+  in place, including the 15-minute confirmation and 30-minute position
+  freshness limits. \`open\` is a *device-reported* valve opening, not proof
+  of actual radiator water flow.
+- **Sonoff/Aqara (no position sensor):** \`target_reported\` means the
+  climate entity currently **reports** a setpoint matching HeatFlow's command,
+  within the existing 0.55°C tolerance. This may be an optimistic HA/Z2M
+  state update, **not confirmed Zigbee delivery or actuator movement**.
+  Disagreement lasting 15 minutes becomes \`setpoint_mismatch\`;
+  \`trv_locally_satisfied\` distinguishes a warm internal TRV from a cold
+  external room sensor; unavailable/unknown readings remain inconclusive.
+- **All rooms:** A separate heating-progress assessment requires 60 minutes
+  of continuous demand at least 0.8°C below target, at least **20 minutes
+  of observed CH burner firing** (not DHW cycles or relay-on time),
+  a recently reported external temperature, an adequately commanded valve,
+  and less than 0.2°C warming to flag \`possible_ineffective_heating\`.
+  This is a *possible low heat-delivery warning*, not a confirmed TRV fault.
+  Missing telemetry, short burner cycles, short-lived occupancy or changed
+  targets do not qualify.
+
+The existing **<Room> TRV Response** diagnostic now includes
+\`valve_status\`, \`target_reported\`, \`heating_progress_status\`,
+\`room_temperature_c\`, \`room_target_c\`, \`temperature_rise_c\`,
+\`confirmed_ch_seconds\` and \`observation_seconds\`.
+**TRV Reported Target Demand Count** and **Possible Ineffective Heating Room
+Count** are new aggregate sensors; **Responsive Radiator Demand Count**
+remains restricted to rooms with actual, fresh reported valve *position*
+and is intentionally not inflated by optimistic climate setpoints.
+
+No PID, relay, TRV command, occupancy, DHW, low-demand cutoff or safety
+timing changes are made. Monitoring windows restart after an integration
+reload; they do not diagnose previously recorded history.
+
+
 # HeatFlow v0.7.23 — read-only TRV response monitoring
 
 ## TRV response monitor

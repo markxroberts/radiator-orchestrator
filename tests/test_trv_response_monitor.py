@@ -43,7 +43,7 @@ def observe(monitor, *, seconds=0, position=0, target=26.5, reported=26.5,
 
 def test_opt_in_and_idle_do_not_raise_faults():
     m = load_monitor().TRVResponseMonitor()
-    assert observe(m, sensor=None).status == "disabled"
+    assert observe(m, sensor=None).status == "target_reported"
     assert observe(m, calling=False).status == "idle"
     assert not m.results["Study"].confirmed_fault
 
@@ -125,4 +125,120 @@ async def test_monitor_is_observational_and_does_not_change_boiler_calls(house):
     await ctrl.async_evaluate()
     assert ctrl.trv_response.results["bed_a"].confirmed_fault
     assert ctrl.boiler_requested
+    assert ha.states.get("switch.boiler").state == "on"
+
+
+def test_no_position_reports_setpoint_without_claiming_a_valve_open():
+    m = load_monitor().TRVResponseMonitor()
+    r = observe(m, sensor=None, internal=23.0, target=26.5, reported=26.5)
+    assert r.status == "target_reported"
+    assert r.target_reported
+    assert not r.responsive
+    assert not r.confirmed_fault
+    assert r.attributes()["position_sensor"] is None
+
+
+def test_no_position_setpoint_mismatch_confirms_after_fifteen_minutes():
+    m = load_monitor().TRVResponseMonitor()
+    assert observe(m, sensor=None, reported=19).status == "confirming_setpoint_mismatch"
+    assert observe(m, sensor=None, reported=19, seconds=900).status == "setpoint_mismatch"
+    assert observe(m, sensor=None, seconds=901).status == "target_reported"
+
+
+def test_no_position_local_temperature_can_explain_closed_valve():
+    m = load_monitor().TRVResponseMonitor()
+    r = observe(m, sensor=None, target=21.5, reported=21.5, internal=23)
+    assert r.status == "trv_locally_satisfied"
+
+
+def assess(m, seconds, temp, *, firing=True, available=True, updated=None,
+           target=20., internal=23., reported=26.5, sensor=None):
+    r = observe(m, seconds=seconds, sensor=sensor,
+                target=26.5, reported=reported, internal=internal,
+                position=50, updated=BASE + timedelta(seconds=seconds))
+    return m.assess_heating(
+        "Study", room_temperature=temp, room_target=target,
+        room_temperature_state=State(
+            str(temp), updated=BASE + timedelta(seconds=seconds)
+            if updated is None else updated),
+        ch_firing=firing, ch_telemetry_available=available,
+        now=10000 + seconds, now_utc=BASE + timedelta(seconds=seconds),
+    )
+
+
+def test_cold_room_no_position_requires_real_ch_runtime_before_warning():
+    m = load_monitor().TRVResponseMonitor()
+    assert assess(m, 0, 18).heating_progress_status == "observing"
+    for seconds in range(60, 3660, 60):
+        r = assess(m, seconds, 18., firing=False)
+    assert r.heating_progress_status == "insufficient_ch_runtime"
+    assert r.status == "target_reported"
+    assert not r.confirmed_fault
+
+
+def test_cold_room_not_warming_after_sustained_ch_is_warning_not_valve_fault():
+    m = load_monitor().TRVResponseMonitor()
+    r = None
+    for seconds in range(0, 3660, 60):
+        r = assess(m, seconds, 18.)
+    assert r.heating_progress_status == "possible_ineffective_heating"
+    assert r.status == "possible_ineffective_heating"
+    assert r.valve_status == "target_reported"
+    assert r.confirmed_ch_seconds >= 1200
+    assert r.observation_seconds >= 3600
+    assert not r.confirmed_fault
+
+
+def test_actual_warming_prevents_false_alert_and_resets_window():
+    m = load_monitor().TRVResponseMonitor()
+    r = None
+    for seconds in range(0, 3660, 60):
+        r = assess(m, seconds, 18. if seconds < 1800 else 18.4)
+    assert r.heating_progress_status == "warming"
+    assert r.status == "target_reported"
+    assert not r.confirmed_fault
+    assert assess(m, 3660, 18.4).heating_progress_status == "observing"
+
+
+def test_stale_temperature_and_missing_ch_signals_prevent_false_alert():
+    m = load_monitor().TRVResponseMonitor()
+    assert assess(m, 0, 18, available=False).heating_progress_status == "ch_telemetry_unavailable"
+    assert assess(m, 60, 18, updated=BASE - timedelta(hours=1)).heating_progress_status == "room_temperature_stale"
+    assert not m._heat_windows
+
+
+def test_change_of_target_resets_heating_progress():
+    m = load_monitor().TRVResponseMonitor()
+    for seconds in range(0, 3240, 60):
+        assess(m, seconds, 18, target=20.0)
+    result = assess(m, 3240, 18, target=21.0)
+    assert result.observation_seconds == 0
+    assert result.heating_progress_status == "observing"
+
+
+def test_target_unknown_does_not_accumulate_heat_progress():
+    m = load_monitor().TRVResponseMonitor()
+    observe(m, sensor=None, target=26.5, reported=float("nan"))
+    r = m.assess_heating("Study", room_temperature=18, room_target=20,
+                         room_temperature_state=State("18", updated=BASE),
+                         ch_firing=True, ch_telemetry_available=True,
+                         now=10000, now_utc=BASE)
+    assert r.heating_progress_status == "command_or_valve_unverified"
+    assert not m._heat_windows
+
+
+@pytest.mark.asyncio
+async def test_uninstrumented_room_is_monitored_without_affecting_boiler(house):
+    ha, settings, rooms, current, make = house
+    settings["enable_schedule"] = False
+    ha.states.set("sensor.bed_a", "17")
+    ha.states.set("binary_sensor.bed_a", "on")
+    ha.states.set("climate.bed_a", "heat", temperature=26, current_temperature=21)
+    controller = make()
+    await controller.async_evaluate()
+    result = controller.trv_response.results["bed_a"]
+    assert result.status == "target_reported"
+    assert result.target_reported
+    assert not result.responsive
+    assert controller.boiler_requested
     assert ha.states.get("switch.boiler").state == "on"
