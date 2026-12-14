@@ -15,7 +15,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("preheat_source", "Preheat Calculation Method"),
         ("room_status", "Room Heating Summary"),
     )]
-    entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted", "responsive"))
+    entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted", "responsive", "reported", "ineffective"))
     entities.extend(RoomTRVResponseSensor(ctrl, name) for name in ctrl.rooms)
     entities.append(CHCycleLastDurationSensor(ctrl))
     entities.append(CHCyclePerformanceSensor(ctrl))
@@ -161,6 +161,8 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
             "primary": "Primary Radiator Demand Count",
             "weighted": "Radiator Demand Proxy",
             "responsive": "Responsive Radiator Demand Count",
+            "reported": "TRV Reported Target Demand Count",
+            "ineffective": "Possible Ineffective Heating Room Count",
         }[key]
         self._attr_icon = "mdi:radiator"
 
@@ -176,6 +178,12 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
             return sum(bool(r.demand and r.effective_primary) for r in rooms)
         if self.key == "responsive":
             return sum(bool(result.responsive) for result in self.ctrl.trv_response.results.values())
+        if self.key == "reported":
+            return sum(bool(r.target_reported and r.requested_heat and r.participating)
+                       for r in self.ctrl.trv_response.results.values())
+        if self.key == "ineffective":
+            return sum(r.heating_progress_status == "possible_ineffective_heating"
+                       for r in self.ctrl.trv_response.results.values())
         # Temperature deficit proxy only: radiator capacities are not known.
         # Keep this observational and do not feed it into boiler control.
         return round(sum(
@@ -186,6 +194,15 @@ class RoomDemandNumericSensor(HeatFlowEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key in ("reported", "ineffective"):
+            return {
+                "monitoring_mode": "read_only",
+                "meaning": (
+                    "TRV climate target matches requested setpoint; HA may optimistically report changes, not proof of opening"
+                    if self.key == "reported" else
+                    "Rooms with >60m cold demand, >=20m observed CH firing, and less than 0.2°C rise; possible insufficient emitter output, not proven actuator fault"
+                ),
+            }
         if self.key == "responsive":
             records = list(self.ctrl.trv_response.results.values())
             return {
