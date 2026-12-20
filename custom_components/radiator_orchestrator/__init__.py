@@ -34,7 +34,7 @@ async def async_setup_entry(hass, entry):
     watch = set()
     for room in settings.get(CONF_ROOMS, []):
         watch.update(v for v in (room.get("temperature"), room.get("occupancy"), room.get("window")) if v)
-    for key in ("weekday_morning", "weekday_work", "weekday_evening", "weekday_bed", "weekend_rise", "weekend_bed", "early_start_time", "early_occupancy_from", "early_start_enable", "morning_target", "evening_target", "bedroom_target", "day_bedroom_target", "bathroom_morning_target", "bathroom_evening_target", "bathroom_day_target"):
+    for key in ("weekday_morning", "weekday_work", "weekday_evening", "weekday_bed", "weekend_rise", "weekend_bed", "early_start_time", "early_occupancy_from", "early_start_enable", "morning_target", "evening_target", "bedroom_target", "bedroom_morning_target", "bedroom_evening_target", "day_bedroom_target", "bathroom_morning_target", "bathroom_evening_target", "bathroom_day_target"):
         if settings.get(key):
             watch.add(settings[key])
     for key in ("house_occupancy", "guest_override", "holiday_enable", "holiday_return", "holiday_at_home", "outdoor_temperature", "workday"):

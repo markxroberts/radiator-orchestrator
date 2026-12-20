@@ -14,6 +14,7 @@ from .const import *
 from .pid import PID, clamp
 from .trv_compensation import read_trv_temperature, trv_boosted_setpoint
 from .trv_response import TRVResponseMonitor
+from .quiet_trv import sleep_window, defer_quiet_write
 from .dhw_logic import OccupancyHotWater
 from .ems_monitor import EMSMonitor
 from .low_demand import LowDemandGate
@@ -63,6 +64,9 @@ class Room:
     trv_base_target: float = 5.0
     trv_compensation_status: str = "disabled"
     trv_compensation_applied: bool = False
+    last_write_target: float | None = None
+    quiet_night_deferred_writes: int = 0
+    quiet_night_last_reason: str = "not_evaluated"
     morning_preheat_minutes: int = 0
     morning_preheat_method: str = "not_applicable"
     morning_preheat_trigger: str = "not_configured"
@@ -444,6 +448,20 @@ class HeatingController:
         allowed, reason = self._return_preheat_room_authorisation(room)
         return allowed, ("holiday_return_unrestricted" if reason == "unrestricted" else reason)
 
+    def _bedroom_comfort_target(self, phase):
+        """Resolve the morning/evening helper, with legacy helper fallback."""
+        from .config_flow import SCHEDULE_TARGETS
+        fallback = self._helper("bedroom_target", SCHEDULE_TARGETS["bedroom_target"])
+        key = "bedroom_morning_target" if phase == "morning" else "bedroom_evening_target"
+        raw = self._helper(key, fallback)
+        try:
+            return clamp(float(raw), 5, 30)
+        except (TypeError, ValueError):
+            try:
+                return clamp(float(fallback), 5, 30)
+            except (TypeError, ValueError):
+                return SCHEDULE_TARGETS["bedroom_target"]
+
     def _return_comfort_target(self, room):
         """Occupied comfort target for return, regardless of weekday daytime setback.
 
@@ -453,9 +471,9 @@ class HeatingController:
             return clamp(float(room.conf["target"]), 5, 30)
         from .config_flow import SCHEDULE_TARGETS
         kind = room.conf.get("room_type", "living")
-        key = {"bedroom": "bedroom_target", "bathroom": "bathroom_evening_target"}.get(
-            kind, "evening_target"
-        )
+        if kind == "bedroom":
+            return self._bedroom_comfort_target("evening")
+        key = {"bathroom": "bathroom_evening_target"}.get(kind, "evening_target")
         try:
             return clamp(float(self._helper(key, SCHEDULE_TARGETS[key])), 5, 30)
         except (ValueError, TypeError):
@@ -657,7 +675,9 @@ class HeatingController:
         if kind == "bathroom":
             key = {"morning":"bathroom_morning_target", "day":"bathroom_day_target", "evening":"bathroom_evening_target"}[phase]
         elif kind == "bedroom":
-            key = "day_bedroom_target" if phase == "day" else "bedroom_target"
+            if phase != "day":
+                return self._bedroom_comfort_target(phase), phase, False
+            key = "day_bedroom_target"
         else:
             # A living room occupied during the workday must not inherit the
             # unoccupied setback: occupancy arbitration happens later.
@@ -744,8 +764,9 @@ class HeatingController:
         """Morning setpoint for this type of room, from existing HA helpers."""
         from .config_flow import SCHEDULE_TARGETS
         kind = room.conf.get("room_type", "living")
-        key = {"bathroom": "bathroom_morning_target",
-               "bedroom": "bedroom_target"}.get(kind, "morning_target")
+        if kind == "bedroom":
+            return self._bedroom_comfort_target("morning")
+        key = {"bathroom": "bathroom_morning_target"}.get(kind, "morning_target")
         try:
             return clamp(float(self._helper(key, SCHEDULE_TARGETS[key])), 5, 30)
         except (TypeError, ValueError):
@@ -870,7 +891,7 @@ class HeatingController:
         if not (12 * 60 <= ready < 24 * 60):
             room.evening_preheat_status = "invalid_evening_ready_time"
             return False, False
-        goal = self._morning_target(room)  # bedroom_target shared with evening
+        goal = self._bedroom_comfort_target("evening")
         allowance_conf = {
             "linked_preheat_minutes": conf.get("evening_preheat_minutes", 90),
             "linked_preheat_max_minutes": conf.get("evening_preheat_max_minutes", 240),
@@ -1090,7 +1111,7 @@ class HeatingController:
                     holiday_return_active=holiday_return_active,
                 )
                 if evening_pre or evening_hold:
-                    goal = max(goal, self._morning_target(room))
+                    goal = max(goal, self._bedroom_comfort_target("evening"))
                     room.target_reason = (
                         "evening_bedroom_preheat" if evening_pre
                         else "evening_bedroom_comfort_hold"
@@ -1411,6 +1432,7 @@ class HeatingController:
 
     async def _write_trv(self, room, target):
         trv = room.conf["trv"]
+        room.quiet_night_last_reason = "not_applicable"
         state = self.hass.states.get(trv)
         if state is None or state.state in ("unknown","unavailable"):
             return
@@ -1421,11 +1443,46 @@ class HeatingController:
                     return
             except (ValueError,TypeError):
                 pass
-        if room.last_write is not None and time.monotonic()-room.last_write < 60:
+        now = time.monotonic()
+        # Bedroom-only quiet hours: preserve initial bedtime close, frost,
+        # morning-preheat opening and safety closures. Reduce repeated CLOSED
+        # retries and 0.5°C PID nudges before the configured rising time.
+        if (room.conf.get("room_type") == "bedroom"
+                and room.conf.get("quiet_night_trv_updates", True)
+                and self.settings.get("enable_schedule", False)):
+            from .config_flow import SCHEDULE_TIMES
+            now_local = dt_util.now()
+            minute = now_local.hour * 60 + now_local.minute
+            weekend = (not self._is_workday()
+                       or self._enabled(self.settings.get("holiday_at_home")))
+            bedtime = self._minutes(
+                "weekend_bed" if weekend else "weekday_bed",
+                SCHEDULE_TIMES["weekend_bed" if weekend else "weekday_bed"],
+            )
+            if sleep_window(minute, bedtime, self._rising_minute()):
+                try:
+                    reported_number = float(reported) if reported is not None else None
+                except (ValueError, TypeError):
+                    reported_number = None
+                deferred, reason = defer_quiet_write(
+                    desired=target,
+                    reported=reported_number,
+                    last_command=room.last_write_target,
+                    since_last_seconds=now-room.last_write if room.last_write is not None else None,
+                    room_temperature=room.measured,
+                    trv_temperature=room.trv_internal_temperature,
+                )
+                room.quiet_night_last_reason = reason
+                if deferred:
+                    room.quiet_night_deferred_writes += 1
+                    return
+        if room.last_write is not None and now-room.last_write < 60:
             return
         try:
-            await self.hass.services.async_call("climate","set_temperature",{"entity_id":trv,"temperature":round(target*2)/2},blocking=True)
+            commanded = round(target*2)/2
+            await self.hass.services.async_call("climate","set_temperature",{"entity_id":trv,"temperature":commanded},blocking=True)
             room.last_write=time.monotonic()
+            room.last_write_target=commanded
         except Exception:
             _LOGGER.exception("Failed to write TRV %s",trv)
 

@@ -1,3 +1,35 @@
+# HeatFlow v0.7.25 — distinct bedroom targets and quieter night-time TRV writes
+
+Bedroom morning and evening targets can now be selected independently in
+**HeatFlow → Configure → Heating schedule and target helpers**.
+Choose **Bedroom morning target** and **Bedroom evening target**, both optional
+`input_number` entities. The existing **Bedroom comfort temperature fallback**
+(`bedroom_target`, e.g. `input_number.bedroom_temperature`) continues to
+serve either period when no phase-specific helper is assigned. Daytime bedroom
+setback remains separate. Morning preheat and evening preheat/comfort hold use
+the corresponding phase's target; holiday-return bedroom comfort uses evening.
+No helper migration is required, and the legacy bedroom target is not removed.
+
+**Quieter bedrooms overnight:** Each bedroom's Edit Room settings now include
+**Reduce unnecessary overnight bedroom TRV setpoint commands** (enabled by
+default for bedrooms when scheduling is active). Within the configured
+bedtime-to-rising window, including pre-rise heating, HeatFlow avoids
+retransmitting an already-commanded 5°C closed setpoint more than once
+per 30 minutes and delays minor (<1.5°C) PID setpoint nudges for up to
+20 minutes while the TRV is already reporting an open-enough setpoint.
+The first bedtime close, initial morning-preheat open, frost/cold-room
+recovery, substantial setpoint changes, locally-closing valves, and the final
+close when the room is satisfied bypass the smoothing.
+
+The Heating Reason diagnostics expose
+`quiet_night_trv_deferred_writes_since_reload` and
+`quiet_night_trv_last_reason` to verify how often repeat commands were
+avoided. This only coalesces **HeatFlow setpoint writes**. Zigbee TRVs can
+still move autonomously based on their own temperature sensors or calibration.
+It cannot eliminate every physical motor noise. No boiler safety or frost
+protections are disabled.
+
+
 # HeatFlow v0.7.24 — Sonoff/Aqara diagnostics without a valve-position sensor
 
 All radiator rooms now get **read-only TRV response monitoring** even if
