@@ -63,6 +63,7 @@
           "early_occupancy_heating": "Heat when occupied before rising time (morning only)",
           "trv_internal_temp_compensation": "Compensate for TRV's internal temperature when heating",
           "trv_open_margin_c": "TRV opening margin above its own sensor (°C)",
+          "quiet_night_trv_updates": "Reduce unnecessary overnight bedroom TRV setpoint commands (default on)",
           "valve_position_sensor": "TRV valve-position sensor (optional; read-only monitoring)"
         },
         "description": "Configure the room sensor and radiator TRV. Optional TRV temperature compensation opens a valve that reads warmer near the radiator than the separate room sensor."
@@ -92,6 +93,7 @@
           "early_occupancy_heating": "Heat when occupied before rising time (morning only)",
           "trv_internal_temp_compensation": "Compensate for TRV's internal temperature when heating",
           "trv_open_margin_c": "TRV opening margin above its own sensor (°C)",
+          "quiet_night_trv_updates": "Reduce unnecessary overnight bedroom TRV setpoint commands (default on)",
           "valve_position_sensor": "TRV valve-position sensor (optional; read-only monitoring)"
         },
         "description": "Optional TRV compensation uses the valve's own current temperature plus an opening margin only while the separate room sensor is calling for heat; defaults off for existing rooms."
@@ -138,7 +140,9 @@
           "early_start_enable": "Early start (input_boolean)",
           "morning_target": "Living room morning target (input_number)",
           "evening_target": "Living room evening target (input_number)",
-          "bedroom_target": "Bedroom morning/evening target (input_number)",
+          "bedroom_target": "Legacy bedroom comfort temperature fallback (input_number)",
+          "bedroom_morning_target": "Bedroom morning target (input_number, optional)",
+          "bedroom_evening_target": "Bedroom evening target (input_number, optional)",
           "day_bedroom_target": "Bedroom daytime target (input_number)",
           "bathroom_morning_target": "Bathroom morning target (input_number)",
           "bathroom_evening_target": "Bathroom evening target (input_number)",

@@ -1,3 +1,12 @@
+## HeatFlow v0.7.25 — Bedroom morning/evening targets and quiet night-time TRV writes
+
+- Separate optional `input_number` bedroom morning and evening target selectors, with backward-compatible fallback to the existing shared bedroom helper.
+- Morning room preheat and evening bedroom preheat/hold honour their respective target; holiday return uses evening bedroom comfort; daytime setback unchanged.
+- Optional bedroom quiet-night writes (enabled by default for scheduled bedrooms): defer repeated night-time 5°C close retries and insignificant pre-rise PID setpoint adjustments, while always permitting first bedtime closure, morning opening, frost/cold-room recovery and material setpoint corrections.
+- Heating Reason diagnostics report deferred write count and decision.
+- No changes to boiler arbitration, DHW, occupancy, window safety or manual comfort targets.
+
+
 ## HeatFlow v0.7.24 — Read-only TRV monitoring without position telemetry
 
 - Fix **HeatFlow Controller** device-panel software version, formerly hard-coded to `0.7.20`; it now follows the installed integration manifest automatically.

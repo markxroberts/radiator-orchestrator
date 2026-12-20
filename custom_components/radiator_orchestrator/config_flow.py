@@ -75,6 +75,7 @@ def room_schema(existing: dict | None = None, hot_water_only: bool = False):
         vol.Required("trv_internal_temp_compensation", default=old.get("trv_internal_temp_compensation", False)): bool,
         vol.Required("trv_open_margin_c", default=old.get("trv_open_margin_c", 1.5)):
             vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
+        vol.Required("quiet_night_trv_updates", default=old.get("quiet_night_trv_updates", True)): bool,
         vol.Optional("valve_position_sensor", description={"suggested_value": old.get("valve_position_sensor")}):
             opt_entity(["sensor"]),
         vol.Required("kp",default=old.get("kp",1.5)): vol.All(vol.Coerce(float),vol.Range(min=0,max=20)),
@@ -93,6 +94,8 @@ SCHEDULE_TIMES = {
 SCHEDULE_TARGETS = {
     "morning_target": 20.0, "evening_target": 21.0,
     "day_bedroom_target": 16.0, "bedroom_target": 19.0,
+    # Legacy bedroom_target remains the fallback for both new optional
+    # morning/evening helpers, preserving existing installations.
     "bathroom_morning_target": 22.0, "bathroom_evening_target": 22.0,
     "bathroom_day_target": 17.0,
 }
@@ -106,7 +109,7 @@ def schedule_schema(existing=None):
     schema = {}
     for key in SCHEDULE_TIMES:
         schema[vol.Optional(key, description={"suggested_value": old.get(key)})] = tm
-    for key in SCHEDULE_TARGETS:
+    for key in (*SCHEDULE_TARGETS, "bedroom_morning_target", "bedroom_evening_target"):
         schema[vol.Optional(key, description={"suggested_value": old.get(key)})] = num
     schema[vol.Optional("early_start_enable", description={"suggested_value":old.get("early_start_enable")})] = boolean
     schema[vol.Required("enable_schedule", default=old.get("enable_schedule", False))] = bool
