@@ -249,12 +249,13 @@ class FlowTemperatureController:
                 r.manual_override_target is not None or
                 any(word in r.target_reason for word in ('preheat', 'hold', 'early_occupied')))
                 for r in rooms)
-            large = any(r.effective_target-r.measured >= 1.0 for r in calling) if not invalid else True
             # An unrelated room's missing temperature should not suppress
             # modulation for a separately healthy calling radiator.
             invalid = any(r.measured is None or r.effective_target is None
                 or finite(r.measured) is None or finite(r.effective_target) is None
                 or r.sensor_grace_reason for r in calling)
+            large = (True if invalid else any(
+                r.effective_target-r.measured >= 1.0 for r in calling))
             reasons = []
             if invalid: reasons.append('calling_room_sensor_invalid')
             if comfort: reasons.append('comfort_or_preheat_protected')
