@@ -104,7 +104,7 @@ def test_sensor_entities_are_available_at_setup_before_evaluation(house, monkeyp
     module("homeassistant.components")
     module("homeassistant.components.sensor",
            SensorEntity=type("FakeSensor", (), {}),
-           SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"),
+           SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement", TOTAL_INCREASING="total_increasing"),
            SensorDeviceClass=types.SimpleNamespace(TEMPERATURE="temperature"))
     module("homeassistant.helpers.entity",
            EntityCategory=types.SimpleNamespace(DIAGNOSTIC="diagnostic"))
