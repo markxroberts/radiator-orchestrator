@@ -44,6 +44,8 @@ class FlowTemperatureController:
         self._observed_reversion = False
         self.transient_mismatch_since = None
         self.transient_mismatch_seconds = 180
+        self.baseline_reasons = []
+        self.dhw_gate_reason = "not_checked"
 
     async def initialize(self):
         try:
@@ -76,12 +78,29 @@ class FlowTemperatureController:
     def safe_dhw(self):
         ctrl = self.ctrl
         entity = cycle_source(ctrl.settings, ctrl.ems.sources, 'ems_dhw')
-        # Require independent charging and primary DHW signals to be known OFF.
-        # Valve movement also pauses writes, but is not proof of DHW combustion.
-        return (not ctrl.hot_water_requested and all(
-            binary_state(ctrl.hass.states.get(e)) == 0 for e in
-            (entity, 'binary_sensor.boiler_dhw_charging',
-             'binary_sensor.boiler_dhw_3wayvalve') if e) and bool(entity))
+        # HW relay demand is NOT DHW combustion. While HW is requested,
+        # permit CH-specific writes only with confirmed CH activity AND all
+        # three independent DHW signals known OFF. Unknown DHW is unsafe.
+        if not entity:
+            self.dhw_gate_reason = 'dhw_signal_not_configured'
+            return False
+        flags = (entity, 'binary_sensor.boiler_dhw_charging',
+                 'binary_sensor.boiler_dhw_3wayvalve')
+        values = [binary_state(ctrl.hass.states.get(e)) for e in flags]
+        if any(v is None for v in values):
+            self.dhw_gate_reason = 'dhw_signal_unavailable'
+            return False
+        if any(v == 1 for v in values):
+            self.dhw_gate_reason = 'dhw_active_or_valve_selected'
+            return False
+        if ctrl.hot_water_requested:
+            ch_entity = cycle_source(ctrl.settings, ctrl.ems.sources, 'ems_ch')
+            if (not ctrl.boiler_requested
+                    or binary_state(ctrl.hass.states.get(ch_entity)) != 1):
+                self.dhw_gate_reason = 'hw_requested_without_confirmed_ch'
+                return False
+        self.dhw_gate_reason = 'safe_no_dhw_activity'
+        return True
 
     async def clear(self):
         await self.store.async_save({})
@@ -226,15 +245,25 @@ class FlowTemperatureController:
                 return
             rooms = list(ctrl.rooms.values())
             calling = [r for r in rooms if r.demand and r.effective_primary]
-            invalid = any(r.measured is None or r.effective_target is None
-                or finite(r.measured) is None or finite(r.effective_target) is None
-                or r.sensor_grace_reason or 'unavailable' in (getattr(r, 'blocked_reason', None) or '') for r in rooms)
-            comfort = protected or any(r.manual_override_target is not None or
-                any(word in r.target_reason for word in ('preheat', 'hold', 'early_occupied'))
+            comfort = protected or any(r.demand and (
+                r.manual_override_target is not None or
+                any(word in r.target_reason for word in ('preheat', 'hold', 'early_occupied')))
                 for r in rooms)
             large = any(r.effective_target-r.measured >= 1.0 for r in calling) if not invalid else True
-            fallback = (invalid or comfort or large or not ctrl.boiler_requested or not calling
-                        or self.flow is None or self.flow >= 85)
+            # An unrelated room's missing temperature should not suppress
+            # modulation for a separately healthy calling radiator.
+            invalid = any(r.measured is None or r.effective_target is None
+                or finite(r.measured) is None or finite(r.effective_target) is None
+                or r.sensor_grace_reason for r in calling)
+            reasons = []
+            if invalid: reasons.append('calling_room_sensor_invalid')
+            if comfort: reasons.append('comfort_or_preheat_protected')
+            if large: reasons.append('large_temperature_deficit')
+            if not ctrl.boiler_requested or not calling: reasons.append('no_primary_heating_demand')
+            if self.flow is None: reasons.append('flow_sensor_unavailable')
+            if self.flow is not None and self.flow >= 85: reasons.append('flow_at_or_above_85c')
+            self.baseline_reasons = reasons
+            fallback = bool(reasons)
             target = self.baseline if fallback else min(self.baseline, 65 if len(calling)<=2 else 70 if len(calling)<=4 else self.baseline)
             self.requested = target
             if not self.safe_dhw():
