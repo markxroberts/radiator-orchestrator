@@ -27,13 +27,14 @@ async def async_setup_entry(hass, entry):
     async def restore_ems_on_stop(event):
         await controller.flow_temperature.close()
         await controller.selected_burner_power.close()
+        await controller.async_flush_history()
     entry.async_on_unload(hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, restore_ems_on_stop))
     controller.ch_cycle_recorder = CHCycleRecorder(controller)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     watch = set()
     for room in settings.get(CONF_ROOMS, []):
-        watch.update(v for v in (room.get("temperature"), room.get("occupancy"), room.get("window")) if v)
+        watch.update(v for v in (room.get("temperature"), room.get("temperature_fallback"), room.get("occupancy"), room.get("window")) if v)
     for key in ("weekday_morning", "weekday_work", "weekday_evening", "weekday_bed", "weekend_rise", "weekend_bed", "early_start_time", "early_occupancy_from", "early_start_enable", "morning_target", "evening_target", "bedroom_target", "bedroom_morning_target", "bedroom_evening_target", "day_bedroom_target", "bathroom_morning_target", "bathroom_evening_target", "bathroom_day_target"):
         if settings.get(key):
             watch.add(settings[key])

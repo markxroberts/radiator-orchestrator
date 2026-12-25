@@ -50,6 +50,7 @@
           "name": "Room name",
           "trv": "TRV climate entity",
           "temperature": "External temperature sensor",
+          "temperature_fallback": "Optional backup temperature sensor (after 2-minute primary outage)",
           "window": "Window open contact (optional)",
           "occupancy": "Occupancy sensor (optional)",
           "primary": "May request boiler heat",
@@ -80,6 +81,7 @@
           "name": "Room name",
           "trv": "TRV climate entity",
           "temperature": "External temperature sensor",
+          "temperature_fallback": "Optional backup temperature sensor (after 2-minute primary outage)",
           "window": "Window open contact (optional)",
           "occupancy": "Occupancy sensor (optional)",
           "primary": "May request boiler heat",
@@ -155,7 +157,8 @@
           "mild_weather_stop_c": "Disable when outdoor temperature falls to (°C)",
           "mild_weather_confirmation_minutes": "Confirm sustained mild weather for (minutes)",
           "mild_weather_reduction_c": "Maximum daytime living-room target reduction (°C)",
-          "mild_weather_target_floor_c": "Never reduce a room target below (°C)"
+          "mild_weather_target_floor_c": "Never reduce a room target below (°C)",
+          "manual_override_minutes": "Temporary thermostat override duration (minutes, default 120)"
         }
       },
       "presence": {

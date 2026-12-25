@@ -17,7 +17,7 @@ def load_sensor(monkeypatch):
     fake("homeassistant.components")
     fake("homeassistant.components.sensor",
          SensorEntity=type("FakeSensor",(),{}),
-         SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"),
+         SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement", TOTAL_INCREASING="total_increasing"),
          SensorDeviceClass=types.SimpleNamespace(TEMPERATURE="temperature"))
     fake("homeassistant.helpers.entity",
          EntityCategory=types.SimpleNamespace(DIAGNOSTIC="diagnostic"))

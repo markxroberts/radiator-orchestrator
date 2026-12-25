@@ -63,6 +63,7 @@ def room_schema(existing: dict | None = None, hot_water_only: bool = False):
         vol.Required("name", default=old.get("name", "")): str,
         vol.Required("trv", default=old.get("trv", "")): opt_entity(["climate"]),
         vol.Required("temperature", default=old.get("temperature", "")): opt_entity(["sensor"]),
+        vol.Optional("temperature_fallback", description={"suggested_value": old.get("temperature_fallback")}): opt_entity(["sensor"]),
         vol.Optional("window", description={"suggested_value": old.get("window")}) : opt_entity(["binary_sensor","input_boolean"]),
         vol.Optional("occupancy", description={"suggested_value": old.get("occupancy")}) : opt_entity(["binary_sensor","input_boolean"]),
         vol.Required("primary",default=old.get("primary",True)): bool,
@@ -113,6 +114,7 @@ def schedule_schema(existing=None):
         schema[vol.Optional(key, description={"suggested_value": old.get(key)})] = num
     schema[vol.Optional("early_start_enable", description={"suggested_value":old.get("early_start_enable")})] = boolean
     schema[vol.Required("enable_schedule", default=old.get("enable_schedule", False))] = bool
+    schema[vol.Required("manual_override_minutes", default=old.get("manual_override_minutes", 120))] = vol.All(vol.Coerce(int), vol.Range(min=30, max=480))
     schema[vol.Required("night_frost_target", default=old.get("night_frost_target", 8.0))] = vol.All(vol.Coerce(float),vol.Range(min=4,max=18))
     # A separate opt-in weather adjustment. The existing outdoor sensor is
     # configured under Presence; missing data preserves normal room targets.

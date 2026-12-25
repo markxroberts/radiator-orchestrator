@@ -17,6 +17,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )]
     entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted", "responsive", "reported", "ineffective"))
     entities.extend(RoomTRVResponseSensor(ctrl, name) for name in ctrl.rooms)
+    entities.extend(HeatFlowPerformanceMeterSensor(ctrl, key) for key in (
+        "demand_hours", "trv_commands", "quiet_deferrals"))
     entities.append(CHCycleLastDurationSensor(ctrl))
     entities.append(CHCyclePerformanceSensor(ctrl))
     entities.extend(CHCycleObservationSensor(ctrl, key) for key in (
@@ -43,6 +45,55 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entities.extend(EMSNumericSensor(ctrl, key) for key in EMS_NUMERIC if key in ctrl.ems.sources)
         entities.extend(EMSTextSensor(ctrl, key) for key in EMS_TEXT if key in ctrl.ems.sources)
     async_add_entities(entities)
+
+
+class HeatFlowPerformanceMeterSensor(HeatFlowEntity, SensorEntity):
+    """Persistent Recorder-friendly totals; never alter heating decisions."""
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+
+    def __init__(self, ctrl, key):
+        self.ctrl, self.key = ctrl, key
+        names = {
+            "demand_hours": "Heating Demand Hours Total",
+            "trv_commands": "TRV Setpoint Commands Total",
+            "quiet_deferrals": "Quiet Night TRV Deferred Updates Total",
+        }
+        self._attr_name = names[key]
+        self._attr_unique_id = f"{ctrl.entry.entry_id}_persistent_{key}"
+        self._attr_icon = "mdi:chart-timeline-variant"
+        if key == "demand_hours":
+            self._attr_native_unit_of_measurement = "h"
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(self.ctrl.subscribe(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        p = self.ctrl.performance
+        if self.key == "demand_hours":
+            return round(p.heating_demand_seconds / 3600, 4)
+        if self.key == "trv_commands":
+            return p.trv_commands
+        return p.quiet_deferrals
+
+    @property
+    def extra_state_attributes(self):
+        p = self.ctrl.performance
+        result = {
+            "monitoring_mode": "read_only",
+            "persistent_across_integration_reloads": True,
+            "basis": "HeatFlow controller observations; recorder stores completed hourly/daily statistics",
+            "sample_gap_limit_seconds": 300,
+            "note": "Overnight deferred opportunities are not proven avoided physical valve movements",
+        }
+        if self.key == "trv_commands":
+            result["per_room"] = dict(p.trv_commands_by_room)
+        elif self.key == "quiet_deferrals":
+            result["per_room"] = dict(p.quiet_deferrals_by_room)
+        return result
+
 
 class MildWeatherStatusSensor(HeatFlowEntity, SensorEntity):
     """Explain mild-weather target adjustment without modifying HA helpers."""
@@ -482,6 +533,11 @@ class StatusSensor(HeatFlowEntity, SensorEntity):
             return {}
         return {"rooms": {name: {
             "temperature": r.measured, "target": r.effective_target,
+            "temperature_source": r.temperature_source,
+            "temperature_fallback_entity": r.conf.get("temperature_fallback"),
+            "temporary_override_remaining_minutes": (
+                round(max(0, (r.manual_override_until - time.monotonic()) / 60), 1)
+                if r.manual_override_until is not None and r.manual_override_target is not None else None),
             "calling": r.demand, "primary": r.conf.get("primary"),
             "blocked": r.blocked_reason, "phase": r.schedule_phase,
             "learned_warming_c_per_hour": self.ctrl.learning.get(name, {}).get("rate"),
@@ -557,10 +613,15 @@ class RoomReasonSensor(HeatFlowEntity, SensorEntity):
             "early_occupancy_window_active": self.ctrl._early_occupancy_window(
                 local_now.hour * 60 + local_now.minute),
             "measured_c": room.measured,
+            "temperature_source": room.temperature_source,
+            "temperature_fallback_entity": room.conf.get("temperature_fallback"),
             "effective_target_c": room.effective_target,
             "configured_manual_target_c": room.conf.get("target"),
             "temporary_override_active": room.manual_override_target is not None,
             "temporary_override_target_c": room.manual_override_target,
+            "temporary_override_remaining_minutes": (
+                round(max(0, (room.manual_override_until - time.monotonic()) / 60), 1)
+                if room.manual_override_until is not None and room.manual_override_target is not None else None),
             "holiday_return_guest_bedroom": room.conf["name"] in self.ctrl.settings.get("holiday_guest_bedrooms", []),
             "holiday_return_authorisation": room.holiday_return_authorisation,
             "work_return_preheating": getattr(self.ctrl, "work_preheating", False),
@@ -921,4 +982,6 @@ class FlowTemperatureStatusSensor(HeatFlowEntity, SensorEntity):
                 "expected_reversions_since_reload": m.expected_reversions,
                 "renewal_interval_seconds": m.refresh_interval,
                 "last_write_monotonic": m.last_write,
+                "baseline_reasons": list(m.baseline_reasons),
+                "dhw_gate_reason": m.dhw_gate_reason,
                 "selected_entity": self.ctrl.settings.get("flow_temperature_entity")}

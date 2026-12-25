@@ -21,6 +21,7 @@ from .low_demand import LowDemandGate
 from .flow_temperature import FlowTemperatureController
 from .selected_burner_power import SelectedBurnerPowerController
 from .mild_weather import MildWeatherController
+from .performance import PerformanceMeters
 from .cycle_monitor import cycle_source, binary_state
 from .demand_grace import retained_call_seconds
 from .linked_heating import morning_window, evening_window, preheat_allowance, preheat_authorisation
@@ -77,7 +78,10 @@ class Room:
     evening_preheat_trigger: str = "not_configured"
     evening_ready_time: str = "20:00"
     manual_override_target: float | None = None
+    manual_override_until: float | None = None
     last_occupancy_state: str | None = None
+    temperature_source: str = "primary"
+    fallback_temperature_since: float | None = None
     holiday_return_authorisation: str = "not_in_return_window"
     work_return_authorisation: str = "not_in_work_return_window"
     # Track only fully valid observations; never persist these across restarts.
@@ -99,6 +103,7 @@ class HeatingController:
         self.ems = EMSMonitor(settings)
         self.low_demand = LowDemandGate()
         self.trv_response = TRVResponseMonitor()
+        self.performance = PerformanceMeters(hass, entry.entry_id)
         self.mild_weather = MildWeatherController()
         self.mild_weather.apply_settings(settings)
         self.flow_temperature = FlowTemperatureController(self)
@@ -154,6 +159,10 @@ class HeatingController:
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}")
 
     async def async_initialize(self):
+        try:
+            await self.performance.initialize()
+        except Exception:
+            _LOGGER.exception("Performance history unavailable; heating control unaffected")
         await self.flow_temperature.initialize()
         await self.selected_burner_power.initialize()
         saved = await self.store.async_load() or {}
@@ -300,6 +309,10 @@ class HeatingController:
             self._last_history_save = now
 
     async def async_flush_history(self):
+        try:
+            await self.performance.flush()
+        except Exception:
+            _LOGGER.exception("Performance history save failed; heating control unaffected")
         if self._history_dirty:
             await self.history_store.async_save({"events": list(self.history)})
             self._history_dirty = False
@@ -359,6 +372,8 @@ class HeatingController:
             # A climate-card adjustment is temporary. Do not change the
             # scheduled helpers or the room's persisted manual target.
             room.manual_override_target = target
+            duration = max(30, min(480, int(self.settings.get("manual_override_minutes", 120))))
+            room.manual_override_until = time.monotonic() + duration * 60
             self._history_event("override", f"{name}: temporary target {target:.1f} °C",
                                 room=name, details={"temperature_c": target})
         else:
@@ -370,6 +385,41 @@ class HeatingController:
         setattr(self,key,bool(value))
         await self.save()
         await self.async_evaluate()
+
+    def _room_temperature(self, room, now):
+        """Opt-in backup after 2 minutes of continuous primary unavailability.
+
+        The primary sensor is always preferred on recovery. Never invent a
+        fallback source or trust very old backup temperature reports.
+        """
+        primary = self.hass.states.get(room.conf["temperature"])
+        measured = temperature(primary)
+        if measured is not None:
+            room.fallback_temperature_since = None
+            room.temperature_source = "primary"
+            return measured
+        if room.fallback_temperature_since is None:
+            room.fallback_temperature_since = now
+        room.temperature_source = "unavailable"
+        fallback_entity = room.conf.get("temperature_fallback")
+        if not fallback_entity or now - room.fallback_temperature_since < 120:
+            return None
+        backup = self.hass.states.get(fallback_entity)
+        value = temperature(backup)
+        if value is None:
+            return None
+        stamp = (getattr(backup, "last_reported", None)
+                 or getattr(backup, "last_updated", None))
+        if stamp is None:
+            return None
+        try:
+            age = (dt_util.utcnow() - stamp).total_seconds()
+        except (ValueError, TypeError):
+            return None
+        if age < -60 or age > 7200:
+            return None
+        room.temperature_source = "fallback"
+        return value
 
     def _helper(self, key, default):
         entity = self.settings.get(key)
@@ -980,7 +1030,7 @@ class HeatingController:
                 conf = room.conf
                 previous = room.last_tick
                 room.last_tick = now
-                room.measured = temperature(self.hass.states.get(conf["temperature"]))
+                room.measured = self._room_temperature(room, now)
                 window = self.hass.states.get(conf.get("window")) if conf.get("window") else None
                 occupied = self.hass.states.get(conf.get("occupancy")) if conf.get("occupancy") else None
                 room.blocked_reason = None
@@ -1000,21 +1050,36 @@ class HeatingController:
                 room.evening_ready_time = str(conf.get("evening_ready_time", "20:00"))[:5]
                 room.effective_primary = bool(conf.get("primary", True))
                 scheduled, room.schedule_phase, nighttime = self._scheduled_target(room)
-                # Only valid ON/OFF transitions clear an override. Missing
-                # sensor states must not be mistaken for someone leaving.
+                # Motion/PIR occupancy changes should not discard an explicit
+                # thermostat request. Intentional input_boolean transitions
+                # still clear it.
                 occ_state = occupied.state if occupied is not None else None
                 if occ_state in (STATE_ON, STATE_OFF):
-                    if (room.last_occupancy_state in (STATE_ON, STATE_OFF)
+                    if (str(conf.get("occupancy", "")).startswith("input_boolean.")
+                            and room.last_occupancy_state in (STATE_ON, STATE_OFF)
                             and occ_state != room.last_occupancy_state
                             and room.manual_override_target is not None):
                         room.manual_override_target = None
-                        self._history_event("override", f"{conf['name']}: occupancy changed; override ended", room=conf['name'])
+                        room.manual_override_until = None
+                        self._history_event("override", f"{conf['name']}: occupancy manually changed; override ended", room=conf['name'])
                     room.last_occupancy_state = occ_state
-                # Bedtime always ends a temporary override, including when a
-                # special holiday-return mode would otherwise override night.
-                if nighttime and room.manual_override_target is not None:
-                    room.manual_override_target = None
-                    self._history_event("override", f"{conf['name']}: bedtime; override ended", room=conf['name'])
+                # The period *before rising* is also labelled nighttime.
+                # Only clear a previous evening's override at actual bedtime,
+                # never an early-morning manual request.
+                from .config_flow import SCHEDULE_TIMES
+                weekend = not self._is_workday() or self._enabled(self.settings.get("holiday_at_home"))
+                bedtime_key = "weekend_bed" if weekend else "weekday_bed"
+                actual_bedtime = self._minutes(bedtime_key, SCHEDULE_TIMES[bedtime_key])
+                if room.manual_override_target is not None:
+                    reason = None
+                    if room.manual_override_until is not None and now >= room.manual_override_until:
+                        reason = "duration expired"
+                    elif nighttime and minute_now >= actual_bedtime:
+                        reason = "bedtime"
+                    if reason:
+                        room.manual_override_target = None
+                        room.manual_override_until = None
+                        self._history_event("override", f"{conf['name']}: {reason}; override ended", room=conf['name'])
                 room.holiday_return_authorisation = "not_in_return_window"
                 room.work_return_authorisation = "not_in_work_return_window"
                 if nighttime and not holiday_return_active:
@@ -1140,16 +1205,30 @@ class HeatingController:
                             room.effective_primary = True
                         nighttime = False
 
+                # A deliberate early-morning adjustment must remain active
+                # until its timeout even after the bathroom PIR goes OFF. Only
+                # allow this within the existing early-occupancy window while
+                # the house is present; do not turn ordinary night into a
+                # general overnight heating period.
+                if (room.manual_override_target is not None and nighttime
+                        and self._early_occupancy_window(minute_now)
+                        and self.house_present
+                        and not self.away and not self.holiday_active
+                        and not self.summer):
+                    nighttime = False
+                    room.schedule_phase = "manual_early_morning"
                 # An explicit HeatFlow thermostat adjustment is a deliberate
-                # request for heat even when everybody is out. Continue to
-                # respect manual Away, holiday, Summer Off, night, window and
-                # disabled-room protections; never issue EMS commands.
+                # request for heat. Continue to respect manual Away, Holiday,
+                # Summer Off, window and disabled-room protections.
                 if (room.manual_override_target is not None and not nighttime
                         and not self.summer
                         and (not self.away and not self.holiday_active or holiday_return_active)
                         and (not holiday_return_active or self._holiday_return_room_authorisation(room)[0])):
                     goal = room.manual_override_target
                     room.target_reason = "temporary_thermostat_override"
+                    # A deliberate manual call is allowed to request CH even
+                    # for a normally secondary linked radiator.
+                    room.effective_primary = True
                 # Only an already-warm, normally scheduled living room can
                 # receive the optional gentle daytime reduction. The original
                 # target, all effective targets and resulting heat calls are
@@ -1285,6 +1364,7 @@ class HeatingController:
                 dhw_active=dhw_active,
             )
             self.boiler_requested = any_primary
+            self.performance.observe(now, any_primary)
             for room in self.rooms.values():
                 self._observe_heating(room, now, outside)
             # Secondary rooms cannot independently call heat; they only
@@ -1423,6 +1503,10 @@ class HeatingController:
                 _LOGGER.exception("EMS monitoring failed; heating control unaffected")
             self._record_changes()
             await self._save_history_if_due(now)
+            try:
+                await self.performance.flush_if_due(now)
+            except Exception:
+                _LOGGER.exception("Performance meter save failed; heating control unaffected")
             self.publish()
             if any(self.learning.get(name, {}).get("samples", 0) % 10 == 0 and self.learning.get(name, {}).get("samples", 0) > 0 for name in self.rooms):
                 # Store is asynchronous; save at a low frequency to avoid excess writes.
@@ -1475,6 +1559,7 @@ class HeatingController:
                 room.quiet_night_last_reason = reason
                 if deferred:
                     room.quiet_night_deferred_writes += 1
+                    self.performance.deferred_trv(room.conf["name"])
                     return
         if room.last_write is not None and now-room.last_write < 60:
             return
@@ -1483,6 +1568,7 @@ class HeatingController:
             await self.hass.services.async_call("climate","set_temperature",{"entity_id":trv,"temperature":commanded},blocking=True)
             room.last_write=time.monotonic()
             room.last_write_target=commanded
+            self.performance.wrote_trv(room.conf["name"])
         except Exception:
             _LOGGER.exception("Failed to write TRV %s",trv)
 

@@ -1,3 +1,13 @@
+# HeatFlow v0.7.26 — Operational fixes and persistent heating performance
+
+- **Fix Christmas-morning bathroom overrides**: a manual setpoint created before rising is no longer immediately discarded as "bedtime"; PIR occupancy changes do not cancel it. Scheduled manual overrides expire after 120 minutes by default (30–480 configurable), at actual bedtime, or when an intentional input_boolean occupancy changes. Existing Away, Holiday, Summer Off, window-open, and room Off protections remain effective. A deliberate manual setpoint can independently request the boiler even in a normally secondary room.
+- **Improve EMS transient CH flow control**: the flow selected-temperature command is already renewed every 40 seconds. The previous DHW interlock also blocked it merely because the Hot Water relay was requested (often all day from occupancy). Now, when HW is requested, flow writes require observed CH activity *and* independently confirmed DHW, charging, and 3-way-valve signals all OFF. Any active/unknown DHW still blocks writes. Unavailable sensors in non-calling rooms no longer block otherwise safe flow reduction. The status now exposes baseline/comfort gating reasons and the DHW safety-gate reason.
+- **Optional backup room temperature sensor**: select an alternate in Edit Room. It is used only after the primary is unavailable continuously for 2 minutes and the backup has a valid reading reported in the past 2 hours. Primary immediately takes over on recovery; no fallback is selected automatically.
+- **Persistent performance statistics**: new Recorder-compatible total-increasing sensors for HeatFlow demand hours, successful TRV setpoint commands, and overnight deferred command opportunities. Totals are restored across integration reloads and are separate from existing boiler CH starts, CH runtime and gas meters. Per-room command counts are attributes. These new counters start when v0.7.26 is first installed; no historical data are invented.
+- **Safety**: no changes to burner safety limits, manual Away, window-open interlocks or DHW service control. Flow adjustments remain opt-in and conservative; confirmed comfort preheat and large heating deficits still retain baseline flow.
+
+
+
 # HeatFlow v0.7.25 — distinct bedroom targets and quieter night-time TRV writes
 
 Bedroom morning and evening targets can now be selected independently in

@@ -1,4 +1,5 @@
 """Virtual thermostat per room."""
+import time
 from .entity import HeatFlowEntity
 from homeassistant.components.climate import ClimateEntity, HVACMode, HVACAction, ClimateEntityFeature
 from homeassistant.const import UnitOfTemperature, ATTR_TEMPERATURE
@@ -61,6 +62,11 @@ class RoomClimate(HeatFlowEntity, ClimateEntity):
                 "configured_manual_target": self.room.conf["target"],
                 "temporary_override_active": self.room.manual_override_target is not None,
                 "temporary_override_target_c": self.room.manual_override_target,
+                "temporary_override_remaining_minutes": (
+                    round(max(0, (self.room.manual_override_until - time.monotonic()) / 60), 1)
+                    if self.room.manual_override_until is not None and self.room.manual_override_target is not None else None),
+                "temperature_source": self.room.temperature_source,
+                "temperature_fallback_entity": self.room.conf.get("temperature_fallback"),
                 "scheduled_control_enabled": bool(self.ctrl.settings.get("enable_schedule", False)),
                 "pid_boost":round(self.room.output,2),
                 "trv_internal_temperature_c": self.room.trv_internal_temperature,
