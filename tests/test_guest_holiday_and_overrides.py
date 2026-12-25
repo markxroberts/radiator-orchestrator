@@ -68,7 +68,7 @@ async def test_shared_bathroom_only_guest_bedrooms_restrict_it(house):
 
 
 @pytest.mark.asyncio
-async def test_ordinary_day_manual_override_until_occupancy_change(house):
+async def test_ordinary_day_manual_override_survives_pir_change(house):
     ha, settings, rooms, current, make = house
     current[0] = datetime(2026, 10, 26, 18, 0, tzinfo=ZoneInfo("Europe/London"))
     ha.states.set("sensor.bed_a", "18")
@@ -82,8 +82,9 @@ async def test_ordinary_day_manual_override_until_occupancy_change(house):
     assert ctrl.rooms["bed_a"].target_reason == "temporary_thermostat_override"
     ha.states.set("binary_sensor.bed_a", "off")
     await ctrl.async_evaluate()
-    assert ctrl.rooms["bed_a"].manual_override_target is None
-    assert ctrl.rooms["bed_a"].effective_target < 22
+    # PIR transitions during bathing/sleep must not undo explicit requests.
+    assert ctrl.rooms["bed_a"].manual_override_target == 22
+    assert ctrl.rooms["bed_a"].effective_target == 22
 
 
 @pytest.mark.asyncio
