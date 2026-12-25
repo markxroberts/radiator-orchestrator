@@ -71,14 +71,15 @@ async def test_window_open_and_room_off_still_block(house):
 
 
 @pytest.mark.asyncio
-async def test_secondary_room_override_needs_primary_demand(house):
+async def test_secondary_room_explicit_override_can_call_boiler(house):
     ha, settings, rooms, now, make = configure(house, "2026-11-04 12:00")
     rooms[0]["primary"] = False
     ctrl = make()
     await ctrl.set_target("bed_a", 21)
     assert ctrl.rooms["bed_a"].demand
-    assert not ctrl.boiler_requested
-    assert ctrl.rooms["bed_a"].trv_target == 5
+    assert ctrl.boiler_requested
+    assert ctrl.rooms["bed_a"].effective_primary
+    assert ctrl.rooms["bed_a"].trv_target > 5
 
 
 @pytest.mark.asyncio
