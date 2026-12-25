@@ -159,7 +159,10 @@ class HeatingController:
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}")
 
     async def async_initialize(self):
-        await self.performance.initialize()
+        try:
+            await self.performance.initialize()
+        except Exception:
+            _LOGGER.exception("Performance history unavailable; heating control unaffected")
         await self.flow_temperature.initialize()
         await self.selected_burner_power.initialize()
         saved = await self.store.async_load() or {}
@@ -306,7 +309,10 @@ class HeatingController:
             self._last_history_save = now
 
     async def async_flush_history(self):
-        await self.performance.flush()
+        try:
+            await self.performance.flush()
+        except Exception:
+            _LOGGER.exception("Performance history save failed; heating control unaffected")
         if self._history_dirty:
             await self.history_store.async_save({"events": list(self.history)})
             self._history_dirty = False
@@ -1486,7 +1492,10 @@ class HeatingController:
                 _LOGGER.exception("EMS monitoring failed; heating control unaffected")
             self._record_changes()
             await self._save_history_if_due(now)
-            await self.performance.flush_if_due(now)
+            try:
+                await self.performance.flush_if_due(now)
+            except Exception:
+                _LOGGER.exception("Performance meter save failed; heating control unaffected")
             self.publish()
             if any(self.learning.get(name, {}).get("samples", 0) % 10 == 0 and self.learning.get(name, {}).get("samples", 0) > 0 for name in self.rooms):
                 # Store is asynchronous; save at a low frequency to avoid excess writes.
