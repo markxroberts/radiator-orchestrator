@@ -482,6 +482,11 @@ class StatusSensor(HeatFlowEntity, SensorEntity):
             return {}
         return {"rooms": {name: {
             "temperature": r.measured, "target": r.effective_target,
+            "temperature_source": r.temperature_source,
+            "temperature_fallback_entity": r.conf.get("temperature_fallback"),
+            "temporary_override_remaining_minutes": (
+                round(max(0, (r.manual_override_until - time.monotonic()) / 60), 1)
+                if r.manual_override_until is not None and r.manual_override_target is not None else None),
             "calling": r.demand, "primary": r.conf.get("primary"),
             "blocked": r.blocked_reason, "phase": r.schedule_phase,
             "learned_warming_c_per_hour": self.ctrl.learning.get(name, {}).get("rate"),
@@ -557,10 +562,15 @@ class RoomReasonSensor(HeatFlowEntity, SensorEntity):
             "early_occupancy_window_active": self.ctrl._early_occupancy_window(
                 local_now.hour * 60 + local_now.minute),
             "measured_c": room.measured,
+            "temperature_source": room.temperature_source,
+            "temperature_fallback_entity": room.conf.get("temperature_fallback"),
             "effective_target_c": room.effective_target,
             "configured_manual_target_c": room.conf.get("target"),
             "temporary_override_active": room.manual_override_target is not None,
             "temporary_override_target_c": room.manual_override_target,
+            "temporary_override_remaining_minutes": (
+                round(max(0, (room.manual_override_until - time.monotonic()) / 60), 1)
+                if room.manual_override_until is not None and room.manual_override_target is not None else None),
             "holiday_return_guest_bedroom": room.conf["name"] in self.ctrl.settings.get("holiday_guest_bedrooms", []),
             "holiday_return_authorisation": room.holiday_return_authorisation,
             "work_return_preheating": getattr(self.ctrl, "work_preheating", False),
@@ -921,4 +931,6 @@ class FlowTemperatureStatusSensor(HeatFlowEntity, SensorEntity):
                 "expected_reversions_since_reload": m.expected_reversions,
                 "renewal_interval_seconds": m.refresh_interval,
                 "last_write_monotonic": m.last_write,
+                "baseline_reasons": list(m.baseline_reasons),
+                "dhw_gate_reason": m.dhw_gate_reason,
                 "selected_entity": self.ctrl.settings.get("flow_temperature_entity")}
