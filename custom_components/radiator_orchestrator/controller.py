@@ -21,6 +21,7 @@ from .low_demand import LowDemandGate
 from .flow_temperature import FlowTemperatureController
 from .selected_burner_power import SelectedBurnerPowerController
 from .mild_weather import MildWeatherController
+from .performance import PerformanceMeters
 from .cycle_monitor import cycle_source, binary_state
 from .demand_grace import retained_call_seconds
 from .linked_heating import morning_window, evening_window, preheat_allowance, preheat_authorisation
@@ -102,6 +103,7 @@ class HeatingController:
         self.ems = EMSMonitor(settings)
         self.low_demand = LowDemandGate()
         self.trv_response = TRVResponseMonitor()
+        self.performance = PerformanceMeters(hass, entry.entry_id)
         self.mild_weather = MildWeatherController()
         self.mild_weather.apply_settings(settings)
         self.flow_temperature = FlowTemperatureController(self)
@@ -157,6 +159,7 @@ class HeatingController:
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}")
 
     async def async_initialize(self):
+        await self.performance.initialize()
         await self.flow_temperature.initialize()
         await self.selected_burner_power.initialize()
         saved = await self.store.async_load() or {}
@@ -303,6 +306,7 @@ class HeatingController:
             self._last_history_save = now
 
     async def async_flush_history(self):
+        await self.performance.flush()
         if self._history_dirty:
             await self.history_store.async_save({"events": list(self.history)})
             self._history_dirty = False
@@ -1343,6 +1347,7 @@ class HeatingController:
                 dhw_active=dhw_active,
             )
             self.boiler_requested = any_primary
+            self.performance.observe(now, any_primary)
             for room in self.rooms.values():
                 self._observe_heating(room, now, outside)
             # Secondary rooms cannot independently call heat; they only
@@ -1481,6 +1486,7 @@ class HeatingController:
                 _LOGGER.exception("EMS monitoring failed; heating control unaffected")
             self._record_changes()
             await self._save_history_if_due(now)
+            await self.performance.flush_if_due(now)
             self.publish()
             if any(self.learning.get(name, {}).get("samples", 0) % 10 == 0 and self.learning.get(name, {}).get("samples", 0) > 0 for name in self.rooms):
                 # Store is asynchronous; save at a low frequency to avoid excess writes.
@@ -1533,6 +1539,7 @@ class HeatingController:
                 room.quiet_night_last_reason = reason
                 if deferred:
                     room.quiet_night_deferred_writes += 1
+                    self.performance.deferred_trv(room.conf["name"])
                     return
         if room.last_write is not None and now-room.last_write < 60:
             return
@@ -1541,6 +1548,7 @@ class HeatingController:
             await self.hass.services.async_call("climate","set_temperature",{"entity_id":trv,"temperature":commanded},blocking=True)
             room.last_write=time.monotonic()
             room.last_write_target=commanded
+            self.performance.wrote_trv(room.conf["name"])
         except Exception:
             _LOGGER.exception("Failed to write TRV %s",trv)
 
