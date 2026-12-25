@@ -28,6 +28,8 @@ async def test_early_bathroom_manual_22c_is_not_cleared_as_bedtime(house):
     ha.states.set("binary_sensor.bath", "off")
     await ctrl.async_evaluate()
     assert r.manual_override_target == 23
+    assert r.effective_target == 23
+    assert r.demand
 
 
 @pytest.mark.asyncio
