@@ -27,6 +27,7 @@ async def async_setup_entry(hass, entry):
     async def restore_ems_on_stop(event):
         await controller.flow_temperature.close()
         await controller.selected_burner_power.close()
+        await controller.async_flush_history()
     entry.async_on_unload(hass.bus.async_listen_once(
         EVENT_HOMEASSISTANT_STOP, restore_ems_on_stop))
     controller.ch_cycle_recorder = CHCycleRecorder(controller)
