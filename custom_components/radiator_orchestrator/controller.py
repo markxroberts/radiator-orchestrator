@@ -1205,10 +1205,21 @@ class HeatingController:
                             room.effective_primary = True
                         nighttime = False
 
+                # A deliberate early-morning adjustment must remain active
+                # until its timeout even after the bathroom PIR goes OFF. Only
+                # allow this within the existing early-occupancy window while
+                # the house is present; do not turn ordinary night into a
+                # general overnight heating period.
+                if (room.manual_override_target is not None and nighttime
+                        and self._early_occupancy_window(minute_now)
+                        and self.house_present
+                        and not self.away and not self.holiday_active
+                        and not self.summer):
+                    nighttime = False
+                    room.schedule_phase = "manual_early_morning"
                 # An explicit HeatFlow thermostat adjustment is a deliberate
-                # request for heat even when everybody is out. Continue to
-                # respect manual Away, holiday, Summer Off, night, window and
-                # disabled-room protections; never issue EMS commands.
+                # request for heat. Continue to respect manual Away, Holiday,
+                # Summer Off, window and disabled-room protections.
                 if (room.manual_override_target is not None and not nighttime
                         and not self.summer
                         and (not self.away and not self.holiday_active or holiday_return_active)
