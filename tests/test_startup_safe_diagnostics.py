@@ -33,7 +33,7 @@ def test_heating_reason_available_before_first_evaluation(house, monkeypatch):
     module(
         "homeassistant.components.sensor",
         SensorEntity=FakeSensorEntity,
-        SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"),
+        SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement", TOTAL_INCREASING="total_increasing"),
         SensorDeviceClass=types.SimpleNamespace(TEMPERATURE="temperature"),
     )
     module(
