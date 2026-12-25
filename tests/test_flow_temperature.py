@@ -304,3 +304,48 @@ async def test_expired_reduction_already_at_baseline_clears_journal(rig):
     await m.evaluate(240)
     assert m.record is None
     assert ha.services.actions == [65]
+
+
+@pytest.mark.asyncio
+async def test_hot_water_occupancy_request_not_equivalent_to_active_dhw(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    # Hot-water relay is requested from occupancy, but boiler telemetry
+    # verifies actual CH and all DHW signals are OFF.
+    ctrl.hot_water_requested = True
+    ha.states.set("binary_sensor.boiler_heatingactive", "on")
+    await reduce(m)
+    assert ha.services.actions == [65]
+    assert m.dhw_gate_reason == "safe_no_dhw_activity"
+    await m.evaluate(220)
+    assert ha.services.actions == [65, 65]  # transient command renewed
+    assert m.refresh_count == 1
+
+
+@pytest.mark.asyncio
+async def test_hot_water_request_requires_confirmed_ch_and_dhw_off(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    ctrl.hot_water_requested = True
+    ha.states.set("binary_sensor.boiler_heatingactive", "off")
+    await reduce(m)
+    assert not ha.services.actions
+    assert m.dhw_gate_reason == "hw_requested_without_confirmed_ch"
+    ha.states.set("binary_sensor.boiler_heatingactive", "on")
+    ha.states.set("binary_sensor.boiler_dhw_3wayvalve", "on")
+    await m.evaluate(400)
+    assert not ha.services.actions
+    assert m.dhw_gate_reason == "dhw_active_or_valve_selected"
+    ha.states.set("binary_sensor.boiler_dhw_3wayvalve", "unknown")
+    await m.evaluate(600)
+    assert not ha.services.actions
+    assert m.dhw_gate_reason == "dhw_signal_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_noncalling_missing_room_does_not_block_flow_reduction(rig):
+    ha, settings, ctrl, m, room, _ = rig
+    ctrl.rooms["noncaller"] = room(primary=False)
+    ctrl.rooms["noncaller"].demand = False
+    ctrl.rooms["noncaller"].measured = None
+    await reduce(m)
+    assert ha.services.actions == [65]
+    assert m.baseline_reasons == []
