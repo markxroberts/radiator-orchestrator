@@ -127,5 +127,10 @@ async def test_smoothing_opt_out_and_compensation_respects_margin(house):
     assert ha.services.actions[-1][2]["temperature"] == 25
     r.last_write = time.monotonic()-90
     r.trv_compensation_applied = True
+    # The lightweight HA test fixture recreates a climate state without its
+    # static attributes after a service call. In real HA the step persists.
+    ha.states.set("climate.bed_a", "heat", temperature=25,
+                  target_temp_step=1, min_temp=0, max_temp=35,
+                  current_temperature=22)
     await ctrl._write_trv(r, 26.1)
     assert ha.services.actions[-1][2]["temperature"] == 27
