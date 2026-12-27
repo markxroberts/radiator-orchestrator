@@ -349,3 +349,117 @@ async def test_noncalling_missing_room_does_not_block_flow_reduction(rig):
     await reduce(m)
     assert ha.services.actions == [65]
     assert m.baseline_reasons == []
+
+
+
+def make_recent_ch_cycles(*, num=4, duration=65, peak=76,
+                          classification="CH", minutes_ago=2):
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone.utc)
+    return [
+        {
+            "classification": classification,
+            "duration_seconds": duration,
+            "ended_at": (now-timedelta(minutes=minutes_ago+i)).isoformat(),
+            "firing_samples": 4,
+            "peak_flow_c": peak,
+            "start": {"heatflow_demand": True, "primary_radiators": 2},
+        }
+        for i in range(num)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_confirmed_short_ch_cycles_allow_bounded_flow_when_deficit_modest(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    from types import SimpleNamespace
+    ctrl.rooms["a"].effective_target = 21.3  # old >=1.0C rule held 75C
+    ctrl.ch_cycle_recorder = SimpleNamespace(recent=make_recent_ch_cycles())
+    await reduce(m)
+    assert ha.services.actions == [65]
+    assert m.cycle_assist_active
+    assert m.cycle_assist_status == "confirmed_short_ch_adjustment"
+    assert m.cycle_assist_evidence["recent_short_ch"] == 4
+    assert m.baseline_reasons == []
+    await m.evaluate(220)
+    assert ha.services.actions == [65, 65]  # renews transient HT3 command
+
+
+@pytest.mark.asyncio
+async def test_cycle_flow_restores_baseline_immediately_on_significant_deficit(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    from types import SimpleNamespace
+    ctrl.rooms["a"].effective_target = 21.3
+    ctrl.ch_cycle_recorder = SimpleNamespace(recent=make_recent_ch_cycles())
+    await reduce(m)
+    ctrl.rooms["a"].effective_target = 21.6  # >=1.5C: full flow required
+    await m.evaluate(181)
+    assert ha.services.actions == [65, 75]
+    assert not m.cycle_assist_active
+    assert "large_temperature_deficit" in m.baseline_reasons
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variation", ["no_cycles", "mixed", "dhw", "unknown",
+                                      "stale", "not_hot", "too_few", "opt_out",
+                                      "preheat", "manual", "many_rooms"])
+async def test_cycle_flow_never_reduces_without_verified_safe_evidence(rig, variation):
+    ha, settings, ctrl, m, room, _ = rig
+    from types import SimpleNamespace
+    ctrl.rooms["a"].effective_target = 21.3
+    cycles = make_recent_ch_cycles()
+    if variation == "no_cycles":
+        cycles = []
+    if variation == "mixed":
+        cycles = make_recent_ch_cycles(classification="mixed_CH_DHW")
+    if variation == "dhw":
+        cycles = make_recent_ch_cycles(classification="DHW")
+    if variation == "unknown":
+        cycles = make_recent_ch_cycles(classification="uncertain_CH_DHW")
+    if variation == "stale":
+        cycles = make_recent_ch_cycles(minutes_ago=90)
+    if variation == "not_hot":
+        cycles = make_recent_ch_cycles(peak=65)
+    if variation == "too_few":
+        cycles = make_recent_ch_cycles(num=2)
+    if variation == "opt_out":
+        settings["cycle_aware_flow_enabled"] = False
+    if variation == "preheat":
+        ctrl.rooms["a"].target_reason = "morning_room_preheat"
+    if variation == "manual":
+        ctrl.rooms["a"].manual_override_target = 21.3
+    if variation == "many_rooms":
+        for n in range(5):
+            ctrl.rooms[f"new_{n}"] = room()
+    ctrl.ch_cycle_recorder = SimpleNamespace(recent=cycles)
+    await reduce(m)
+    assert ha.services.actions == []
+    assert not m.cycle_assist_active
+    assert m.requested == 75
+
+
+@pytest.mark.asyncio
+async def test_short_cycles_do_not_override_dhw_safety_or_unknown_telemetry(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    from types import SimpleNamespace
+    ctrl.rooms["a"].effective_target = 21.3
+    ctrl.ch_cycle_recorder = SimpleNamespace(recent=make_recent_ch_cycles())
+    ha.states.set("binary_sensor.boiler_dhw_charging", "on")
+    await reduce(m)
+    assert not ha.services.actions
+    ha.states.set("binary_sensor.boiler_dhw_charging", "unavailable")
+    await m.evaluate(181)
+    assert not ha.services.actions
+
+
+@pytest.mark.asyncio
+async def test_hot_recent_short_cycles_do_not_bypass_3_minute_confirmation(rig):
+    ha, settings, ctrl, m, _, _ = rig
+    from types import SimpleNamespace
+    ctrl.rooms["a"].effective_target = 21.3
+    ctrl.ch_cycle_recorder = SimpleNamespace(recent=make_recent_ch_cycles())
+    await m.evaluate(0)
+    await m.evaluate(179)
+    assert not ha.services.actions
+    await m.evaluate(180)
+    assert ha.services.actions == [65]
