@@ -1,3 +1,12 @@
+## HeatFlow v0.7.27 — Fewer repeated TRV writes and short-cycle-aware CH flow
+
+- Match TRV setpoints to each climate entity's advertised target-temperature step (including 1°C Moes models) before writing or comparing feedback. The study's former 29.5°C request versus 30°C readback now resolves without needless retransmission. The existing internal-temperature opening compensation rounds upward where needed.
+- New per-room **small setpoint smoothing** (enabled by default): defer one-step PID adjustments for at most five minutes, only with a near-satisfied room, a clearly-open local TRV, and matching acknowledgement of the previous setpoint. First opening, closing, large deficits, preheats and manual comfort requests are not delayed.
+- Within the existing *opt-in* experimental CH selected-flow controller, **cycle-aware low-load assistance** may permit the usual bounded 65/70°C target despite a modest 1.0–1.5°C room deficit. It requires at least three confirmed short CH firings over 45 minutes, two reaching 70°C+, and a majority short. Mixed/uncertain/DHW cycles never qualify; preheating, manual overrides, deficits >=1.5°C, missing telemetry and DHW continue to hold baseline.
+- New TRV step/write-decision counters and cycle-evidence diagnostics. Flow renewal continues every 40 seconds; the existing HT3 ownership/restoration logic, boiler relay interlocks and DHW controls are unchanged.
+- These are conservative changes to measure; reduced burner starts, gas and physical valve movement are not claimed without follow-up history.
+
+
 ## HeatFlow v0.7.26 — Morning manual overrides, EMS CH gating and persistent diagnostics
 
 - **Fix Christmas-morning bathroom overrides**: a manual setpoint created before rising is no longer immediately discarded as "bedtime"; PIR occupancy changes do not cancel it. Scheduled manual overrides expire after 120 minutes by default (30–480 configurable), at actual bedtime, or when an intentional input_boolean occupancy changes. Existing Away, Holiday, Summer Off, window-open, and room Off protections remain effective. A deliberate manual setpoint can independently request the boiler even in a normally secondary room.
