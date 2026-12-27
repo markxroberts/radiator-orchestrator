@@ -65,6 +65,7 @@
           "trv_internal_temp_compensation": "Compensate for TRV's internal temperature when heating",
           "trv_open_margin_c": "TRV opening margin above its own sensor (°C)",
           "quiet_night_trv_updates": "Reduce unnecessary overnight bedroom TRV setpoint commands (default on)",
+          "trv_write_smoothing": "Defer unnecessary small radiator setpoint changes (default on)",
           "valve_position_sensor": "TRV valve-position sensor (optional; read-only monitoring)"
         },
         "description": "Configure the room sensor and radiator TRV. Optional TRV temperature compensation opens a valve that reads warmer near the radiator than the separate room sensor."
@@ -96,6 +97,7 @@
           "trv_internal_temp_compensation": "Compensate for TRV's internal temperature when heating",
           "trv_open_margin_c": "TRV opening margin above its own sensor (°C)",
           "quiet_night_trv_updates": "Reduce unnecessary overnight bedroom TRV setpoint commands (default on)",
+          "trv_write_smoothing": "Defer unnecessary small radiator setpoint changes (default on)",
           "valve_position_sensor": "TRV valve-position sensor (optional; read-only monitoring)"
         },
         "description": "Optional TRV compensation uses the valve's own current temperature plus an opening margin only while the separate room sensor is calling for heat; defaults off for existing rooms."
@@ -121,6 +123,7 @@
           "low_demand_max_calling_rooms": "Maximum calling rooms for cutoff",
           "low_demand_max_burner_wait_seconds": "Maximum extra wait for an active CH burner to finish (seconds; 0 disables)",
           "flow_temperature_enabled": "Enable experimental CH flow temperature modulation (opt-in)",
+          "cycle_aware_flow_enabled": "Cycle-aware CH flow temperature assistance when recent confirmed short burner cycles occur (optional)",
           "flow_temperature_entity": "Selected CH flow temperature number (EMS-ESP; explicitly select)",
           "selected_burner_power_enabled": "Maintain selected maximum burner power during CH (off by default)",
           "selected_burner_power_entity": "Selected burner MAX power number (select only number.boiler_selburnpow)",

@@ -8,6 +8,7 @@ import asyncio
 import math
 from homeassistant.helpers.storage import Store
 from .cycle_monitor import binary_state, cycle_source
+from .cycle_flow_assist import recent_short_ch_evidence
 
 
 def finite(value):
@@ -46,6 +47,9 @@ class FlowTemperatureController:
         self.transient_mismatch_seconds = 180
         self.baseline_reasons = []
         self.dhw_gate_reason = "not_checked"
+        self.cycle_assist_status = "no_confirmed_short_ch"
+        self.cycle_assist_evidence = recent_short_ch_evidence(())
+        self.cycle_assist_active = False
 
     async def initialize(self):
         try:
@@ -254,8 +258,32 @@ class FlowTemperatureController:
             invalid = any(r.measured is None or r.effective_target is None
                 or finite(r.measured) is None or finite(r.effective_target) is None
                 or r.sensor_grace_reason for r in calling)
-            large = (True if invalid else any(
-                r.effective_target-r.measured >= 1.0 for r in calling))
+            max_deficit = (None if invalid else max(
+                (r.effective_target-r.measured for r in calling), default=0))
+            large = invalid or (max_deficit is not None and max_deficit >= 1.0)
+            recorder = getattr(ctrl, "ch_cycle_recorder", None)
+            self.cycle_assist_evidence = recent_short_ch_evidence(
+                getattr(recorder, "recent", ()) if recorder is not None else ())
+            self.cycle_assist_active = False
+            if not ctrl.settings.get("cycle_aware_flow_enabled", True):
+                self.cycle_assist_status = "disabled_by_setting"
+            elif not self.cycle_assist_evidence["eligible"]:
+                self.cycle_assist_status = "insufficient_confirmed_short_ch"
+            elif invalid or comfort or not ctrl.boiler_requested:
+                self.cycle_assist_status = "comfort_or_sensor_safety_protected"
+            elif len(calling) > 4 or not calling:
+                self.cycle_assist_status = "outside_low_load_radiator_range"
+            elif max_deficit is None or max_deficit >= 1.5:
+                self.cycle_assist_status = "large_deficit_requires_full_flow"
+            elif self.flow is None or self.flow >= 85:
+                self.cycle_assist_status = "flow_telemetry_not_safe"
+            else:
+                # The only permitted exception to the existing 1.0C comfort
+                # fallback: low radiator count, modest current deficit,
+                # confirmed recent short CH cycles at high observed flow.
+                self.cycle_assist_active = True
+                self.cycle_assist_status = "confirmed_short_ch_adjustment"
+                large = False
             reasons = []
             if invalid: reasons.append('calling_room_sensor_invalid')
             if comfort: reasons.append('comfort_or_preheat_protected')

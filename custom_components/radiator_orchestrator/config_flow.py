@@ -17,6 +17,8 @@ def central_schema(existing: dict | None = None):
         vol.Required(CONF_MIN_ON, default=old.get(CONF_MIN_ON, DEFAULT_MIN_ON)): vol.All(vol.Coerce(int),vol.Range(min=0,max=3600)),
         vol.Required(CONF_MIN_OFF, default=old.get(CONF_MIN_OFF, DEFAULT_MIN_OFF)): vol.All(vol.Coerce(int),vol.Range(min=0,max=3600)),
         vol.Required("flow_temperature_enabled", default=old.get("flow_temperature_enabled", False)): bool,
+        # The existing experimental CH flow feature must still be opted into.
+        vol.Required("cycle_aware_flow_enabled", default=old.get("cycle_aware_flow_enabled", True)): bool,
         vol.Optional("flow_temperature_entity", description={"suggested_value": old.get("flow_temperature_entity")}): selector.EntitySelector(selector.EntitySelectorConfig(domain=["number"])),
         # Selected Burner MAX Power (not current burner modulation), HT3
         # command expires after about five minutes. Opt-in and CH-only.
@@ -77,6 +79,7 @@ def room_schema(existing: dict | None = None, hot_water_only: bool = False):
         vol.Required("trv_open_margin_c", default=old.get("trv_open_margin_c", 1.5)):
             vol.All(vol.Coerce(float), vol.Range(min=0.5, max=5.0)),
         vol.Required("quiet_night_trv_updates", default=old.get("quiet_night_trv_updates", True)): bool,
+        vol.Required("trv_write_smoothing", default=old.get("trv_write_smoothing", True)): bool,
         vol.Optional("valve_position_sensor", description={"suggested_value": old.get("valve_position_sensor")}):
             opt_entity(["sensor"]),
         vol.Required("kp",default=old.get("kp",1.5)): vol.All(vol.Coerce(float),vol.Range(min=0,max=20)),

@@ -15,6 +15,9 @@ from .pid import PID, clamp
 from .trv_compensation import read_trv_temperature, trv_boosted_setpoint
 from .trv_response import TRVResponseMonitor
 from .quiet_trv import sleep_window, defer_quiet_write
+from .trv_commands import (
+    command_step, quantize_target, reported_matches, defer_small_adjustment,
+)
 from .dhw_logic import OccupancyHotWater
 from .ems_monitor import EMSMonitor
 from .low_demand import LowDemandGate
@@ -66,6 +69,11 @@ class Room:
     trv_compensation_status: str = "disabled"
     trv_compensation_applied: bool = False
     last_write_target: float | None = None
+    trv_quantized_target: float = 5.0
+    trv_step_c: float = 0.5
+    trv_step_aligned_skips: int = 0
+    trv_smoothing_deferrals: int = 0
+    trv_last_write_decision: str = "not_evaluated"
     quiet_night_deferred_writes: int = 0
     quiet_night_last_reason: str = "not_evaluated"
     morning_preheat_minutes: int = 0
@@ -1408,7 +1416,7 @@ class HeatingController:
                     position_sensor=position_entity,
                     requested_heat=room.demand,
                     participating=eligible,
-                    requested_target=room.trv_target,
+                    requested_target=room.trv_quantized_target,
                     trv_internal=room.trv_internal_temperature,
                     trv_state=self.hass.states.get(room.conf["trv"]),
                     position_state=self.hass.states.get(position_entity) if position_entity else None,
@@ -1521,12 +1529,18 @@ class HeatingController:
         if state is None or state.state in ("unknown","unavailable"):
             return
         reported = state.attributes.get("temperature")
-        if reported is not None:
-            try:
-                if abs(float(reported)-target) < 0.45:
-                    return
-            except (ValueError,TypeError):
-                pass
+        room.trv_step_c = command_step(state)
+        commanded = quantize_target(
+            target, state, opening_margin=bool(room.trv_compensation_applied))
+        if commanded is None:
+            room.trv_last_write_decision = "invalid_trv_setpoint_metadata"
+            return
+        room.trv_quantized_target = commanded
+        if reported_matches(commanded, reported, room.trv_step_c):
+            room.trv_last_write_decision = "device_step_already_reported"
+            if abs(target - commanded) >= 0.2:
+                room.trv_step_aligned_skips += 1
+            return
         now = time.monotonic()
         # Bedroom-only quiet hours: preserve initial bedtime close, frost,
         # morning-preheat opening and safety closures. Reduce repeated CLOSED
@@ -1549,7 +1563,7 @@ class HeatingController:
                 except (ValueError, TypeError):
                     reported_number = None
                 deferred, reason = defer_quiet_write(
-                    desired=target,
+                    desired=commanded,
                     reported=reported_number,
                     last_command=room.last_write_target,
                     since_last_seconds=now-room.last_write if room.last_write is not None else None,
@@ -1558,16 +1572,44 @@ class HeatingController:
                 )
                 room.quiet_night_last_reason = reason
                 if deferred:
+                    room.trv_last_write_decision = "overnight_quiet_deferred"
                     room.quiet_night_deferred_writes += 1
                     self.performance.deferred_trv(room.conf["name"])
                     return
+        # Only suppress small PID nudges when an already-open valve is
+        # adequately opening and the room is nearly at its comfort target.
+        # Manual comfort, preheats, cold rooms, initial opening and closure
+        # always retain normal immediate processing.
+        protected = bool(
+            room.manual_override_target is not None
+            or any(x in room.target_reason for x in
+                   ("preheat", "hold", "early_occupied", "holiday_return", "work_return"))
+        )
+        try:
+            reported_c = float(reported) if reported is not None else None
+        except (TypeError, ValueError, OverflowError):
+            reported_c = None
+        if (room.conf.get("trv_write_smoothing", True)
+                and defer_small_adjustment(
+                    desired=commanded, reported=reported_c,
+                    last_command=room.last_write_target,
+                    since_last_seconds=(now-room.last_write
+                                        if room.last_write is not None else None),
+                    step=room.trv_step_c,
+                    measured=room.measured, target=room.effective_target,
+                    trv_internal=room.trv_internal_temperature,
+                    protected=protected)):
+            room.trv_smoothing_deferrals += 1
+            room.trv_last_write_decision = "small_pid_adjustment_deferred"
+            return
         if room.last_write is not None and now-room.last_write < 60:
+            room.trv_last_write_decision = "minimum_60s_write_spacing"
             return
         try:
-            commanded = round(target*2)/2
             await self.hass.services.async_call("climate","set_temperature",{"entity_id":trv,"temperature":commanded},blocking=True)
             room.last_write=time.monotonic()
             room.last_write_target=commanded
+            room.trv_last_write_decision = "command_sent"
             self.performance.wrote_trv(room.conf["name"])
         except Exception:
             _LOGGER.exception("Failed to write TRV %s",trv)
