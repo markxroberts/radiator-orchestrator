@@ -70,7 +70,9 @@ def defer_small_adjustment(*, desired, reported, last_command,
         return False
     if desired <= 6 or reported <= 6 or last_command <= 6 or measured < 12:
         return False
-    if target - measured > 0.65 or reported - trv_internal < 1.0:
+    # A falsely low target (e.g. before initial evaluation) must not make
+    # a cold or over-satisfied room qualify for write smoothing.
+    if not -0.25 <= target - measured <= 0.65 or reported - trv_internal < 1.0:
         return False
     if not reported_matches(last_command, reported, step):
         return False  # external change/unacknowledged original setpoint
