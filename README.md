@@ -1,3 +1,39 @@
+# HeatFlow v0.7.27 — TRV command step and cycle-aware flow improvements
+
+**Whole-degree Moes radiator valves:** HeatFlow now derives the temperature
+step from the actual Home Assistant TRV climate entity and rounds requested
+setpoints onto the valve's supported grid. For example, a 29.5°C PID request
+and 30°C readback on a 1°C valve no longer trigger repeated write attempts.
+Compensation for an overly warm TRV sensor rounds upward to preserve its
+opening margin. A small, already-warm, already-open valve PID adjustment may
+be held for at most five minutes when the room is close to target. First
+opening, closure, manual requests, morning/evening preheat and cold-room
+recovery are unchanged. Each room has an option to disable smoothing.
+
+**CH short cycling:** With the existing experimental CH selected-flow
+controller *enabled*, HeatFlow can cautiously lower the selected temperature
+to its existing 65/70°C bands when recent confirmed CH burner cycles are
+mostly short and have reached high flow temperature, even if a few rooms are
+1.0–1.5°C below target. It requires three confirmed short CH cycles in 45
+minutes, at least two reaching 70°C, and at most four primary radiators
+calling. It never counts DHW/mixed/uncertain cycles. Preheat, deliberate
+manual comfort, >=1.5°C deficit, missing telemetry and DHW all still retain
+baseline flow. This can be disabled separately via **Cycle-aware CH flow
+temperature assistance** in central HeatFlow settings. Existing transient
+40-second renewal, bounded reductions, ownership journal and restoration
+remain unchanged. No CH relay or DHW relay arbitration is changed.
+
+To assess effectiveness, inspect **Experimental CH Flow Temperature**:
+`cycle_assist_active`, `cycle_assist_status`, `cycle_evidence`,
+`baseline_reasons`, and `dhw_gate_reason`. For each room, inspect
+**Heating Reason** or **Room Heating Summary**:
+`trv_device_step_c`, `trv_quantized_setpoint_c`,
+`trv_step_aligned_skips_since_reload`,
+`trv_small_adjustment_deferrals_since_reload`, and
+`trv_last_write_decision`. The persistent TRV command count and CH
+start/run-time statistics provide a basis for later assessment.
+
+
 # HeatFlow v0.7.26 — Operational fixes and persistent heating performance
 
 - **Fix Christmas-morning bathroom overrides**: a manual setpoint created before rising is no longer immediately discarded as "bedtime"; PIR occupancy changes do not cancel it. Scheduled manual overrides expire after 120 minutes by default (30–480 configurable), at actual bedtime, or when an intentional input_boolean occupancy changes. Existing Away, Holiday, Summer Off, window-open, and room Off protections remain effective. A deliberate manual setpoint can independently request the boiler even in a normally secondary room.
