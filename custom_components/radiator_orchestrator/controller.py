@@ -357,11 +357,14 @@ class HeatingController:
             try:
                 await self.flow_temperature.evaluate(
                     now, protected=self._last_flow_protected)
-                self._observe_flow_performance(now)
             except Exception:
                 self.flow_temperature.fault = "renewal_controller_error"
                 self.flow_temperature.status = "renewal_controller_error"
                 _LOGGER.exception("Flow command renewal suspended")
+            try:
+                self._observe_flow_performance(now)
+            except Exception:
+                _LOGGER.exception("Cycle-flow diagnostics failed; heating control unaffected")
             try:
                 await self.selected_burner_power.evaluate(now)
             except Exception:
@@ -698,7 +701,10 @@ class HeatingController:
             goal = (self._bathroom_morning_target() if linked
                     else self._morning_target(room))
             error = round(goal - room.measured, 2)
-            old = max(0, min(45, int(record.get("morning_miss_minutes", 0))))
+            try:
+                old = max(0, min(45, int(record.get("morning_miss_minutes", 0))))
+            except (ValueError, TypeError, OverflowError):
+                old = 0
             if error > 0.5:
                 new = min(45, old + min(12, max(5, round(error * 7))))
                 reason = "below_target_at_rise"
@@ -1577,11 +1583,14 @@ class HeatingController:
             try:
                 await self.flow_temperature.evaluate(
                     now, protected=self._last_flow_protected)
-                self._observe_flow_performance(now)
             except Exception:
                 self.flow_temperature.fault = "controller_error"
                 self.flow_temperature.status = "controller_error"
                 _LOGGER.exception("Experimental flow temperature control suspended")
+            try:
+                self._observe_flow_performance(now)
+            except Exception:
+                _LOGGER.exception("Cycle-flow diagnostics failed; heating control unaffected")
             try:
                 await self.selected_burner_power.evaluate(now)
             except Exception:
@@ -1599,11 +1608,14 @@ class HeatingController:
                     )
             except Exception:
                 _LOGGER.exception("EMS monitoring failed; heating control unaffected")
-            readiness_changed = self._record_morning_readiness()
+            try:
+                readiness_changed = self._record_morning_readiness()
+                if readiness_changed:
+                    await self.save()
+            except Exception:
+                _LOGGER.exception("Morning readiness learning failed; heating control unaffected")
             self._record_changes()
             await self._save_history_if_due(now)
-            if readiness_changed:
-                await self.save()
             try:
                 await self.performance.flush_if_due(now)
             except Exception:
