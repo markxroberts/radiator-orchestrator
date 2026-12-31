@@ -1,3 +1,40 @@
+# HeatFlow v0.7.28 — Safer restart recovery and measurable heating outcomes
+
+**EMS flow recovery.** A timed-out selected-flow write may leave a stored
+ownership record labelled uncertain. The controller now observes the original
+captured setpoint for five uninterrupted minutes with safe DHW telemetry before
+it can clear that uncertain record *without writing to the boiler*. Delayed
+lower-flow acknowledgements reset confirmation and are restored through the
+existing one-attempt path. Look at the **Experimental CH Flow Temperature**
+entity's `uncertain_recovery_elapsed_seconds`,
+`uncertain_recovery_observations` and state.
+
+**Morning preheat learning.** When a selected, authorised room or linked
+bathroom is still too cold at scheduled rise, HeatFlow records one daily
+readiness observation and gradually moves that room's next preheat earlier,
+up to 45 additional minutes (within its configured maximum). No separate
+preheat is activated in unused or unauthorised rooms. When outdoor
+temperature is 8°C or below, a warm-weather learned rate cannot reduce the
+existing weather-based minimum lead time. Inspect
+`morning_readiness_error_c`, `morning_readiness_last_date`,
+`morning_readiness_status`, `morning_extra_lead_minutes`, and
+the calculated per-room preheat minutes/method under **Heating Reason**
+or **Room Heating Summary**. Room-specific heating authorisation remains
+unchanged.
+
+**Overnight TRV quiet mode.** The existing **Quiet Night TRV Deferred Updates
+Total** remains the historical count of evaluation checks deferred. The new
+**Quiet Night TRV Deferred Episodes Total** counts distinct pending-command
+episodes and has per-room attributes. These are not measured motor movements.
+
+**Cycle-aware flow history.** New persistent Recorder totals capture
+successful cycle-assisted lower selected-flow activations, hours eligibility
+was present, and hours a lower selected setpoint was acknowledged. No one
+should equate selected setpoint time with gas savings or confirmed lower
+radiator supply temperatures; compare daily CH starts, runtime, outdoor
+conditions, room readiness and gas.
+
+
 # HeatFlow v0.7.27 — TRV command step and cycle-aware flow improvements
 
 **Whole-degree Moes radiator valves:** HeatFlow now derives the temperature

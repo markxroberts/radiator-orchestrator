@@ -463,3 +463,72 @@ async def test_hot_recent_short_cycles_do_not_bypass_3_minute_confirmation(rig):
     assert not ha.services.actions
     await m.evaluate(180)
     assert ha.services.actions == [65]
+
+
+@pytest.mark.asyncio
+async def test_uncertain_timeout_baseline_requires_five_minutes_stability(rig):
+    ha, settings, ctrl, m, _, selected = rig
+    await reduce(m)
+    assert ha.services.actions == [65]
+    m.record["write_uncertain"] = True
+    await m.store.async_save(m.record)
+    selected(75)  # HT3 has returned to captured baseline after timeout
+    after_restart = type(m)(ctrl)
+    after_restart.store = m.store
+    await after_restart.initialize()
+    assert after_restart.recovering
+    for when in (0, 120, 299):
+        await after_restart.evaluate(when)
+        assert after_restart.status == "uncertain_write_baseline_observation"
+        assert after_restart.record is not None
+        assert ha.services.actions == [65]  # no new command during quarantine
+    await after_restart.evaluate(301)
+    assert not after_restart.recovering
+    assert after_restart.record is None
+    assert after_restart.status == "restart_recovery_complete"
+    await after_restart.evaluate(302)
+    assert after_restart.baseline == 75
+    assert after_restart.fault is None
+
+
+@pytest.mark.asyncio
+async def test_uncertain_baseline_observation_restarts_on_late_ack_or_dhw(rig):
+    ha, _, ctrl, m, _, selected = rig
+    await reduce(m)
+    m.record["write_uncertain"] = True
+    await m.store.async_save(m.record)
+    selected(75)
+    new = type(m)(ctrl)
+    new.store = m.store
+    await new.initialize()
+    await new.evaluate(0)
+    ha.states.set("binary_sensor.boiler_dhw_charging", "on")
+    await new.evaluate(310)
+    assert new.status == "restore_pending_unavailable_or_DHW"
+    assert new.record
+    ha.states.set("binary_sensor.boiler_dhw_charging", "off")
+    await new.evaluate(311)
+    assert new.status == "uncertain_write_baseline_observation"
+    await new.evaluate(612)
+    assert not new.record
+    assert ha.services.actions == [65]
+
+
+@pytest.mark.asyncio
+async def test_late_reduced_ack_restored_once_not_disowned_during_uncertainty(rig):
+    ha, _, ctrl, m, _, selected = rig
+    await reduce(m)
+    m.record["write_uncertain"] = True
+    await m.store.async_save(m.record)
+    selected(75)
+    new = type(m)(ctrl)
+    new.store = m.store
+    await new.initialize()
+    await new.evaluate(0)
+    selected(65)  # late transient write arrives during baseline quarantine
+    await new.evaluate(180)
+    assert ha.services.actions == [65, 75]
+    assert new.record is None
+    assert not new.recovering
+    await new.evaluate(181)
+    assert ha.services.actions == [65, 75]

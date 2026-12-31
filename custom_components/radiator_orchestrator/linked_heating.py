@@ -13,7 +13,8 @@ class MorningWindow:
 
 def preheat_allowance(conf: dict, measured: float | None, target: float,
                       outside: float | None, learning: dict | None,
-                      reference_outside: float = 15.0) -> tuple[int, str]:
+                      reference_outside: float = 15.0,
+                      *, morning: bool = False) -> tuple[int, str]:
     """Estimate bathroom lead time; use validated learned rate when available.
 
     Temperatures and learning rates are approximate; clamp lead time to avoid
@@ -32,6 +33,23 @@ def preheat_allowance(conf: dict, measured: float | None, target: float,
             margin = max(0, float(conf.get("linked_preheat_margin_minutes", 10)))
             result = max(0.0, target - measured) / rate * 60 + margin
             method = "learned"
+            # Learned rates may overstate cold-morning heating performance.
+            # Never shorten a cold morning's fallback lead time because a
+            # room warmed quickly during a different outside condition.
+            if morning and outside <= 8 and result < fallback:
+                result = fallback
+                method = "learned_cold_weather_floor"
+    if morning:
+        # Readiness feedback is collected once at rising time, only for
+        # authorised preheated rooms. Bound it to 45 minutes extra.
+        try:
+            correction = int(sample.get("morning_miss_minutes", 0))
+        except (ValueError, TypeError):
+            correction = 0
+        correction = max(0, min(45, correction))
+        if correction:
+            result += correction
+            method += "_readiness_adjusted"
     return min(maximum, max(0, int(round(result)))), method
 
 
