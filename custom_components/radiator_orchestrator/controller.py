@@ -667,7 +667,7 @@ class HeatingController:
         after scheduled rise. This is feedback, not a boiler control decision.
         """
         if (not self.settings.get("enable_schedule", False)
-                or not self.house_present or self.away
+                or not self.house_present or not self.raw_house_present or self.away
                 or self.holiday_active or self.summer):
             return False
         local = dt_util.now()
