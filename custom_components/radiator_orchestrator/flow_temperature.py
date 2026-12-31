@@ -6,6 +6,7 @@ setting. A fault latches until reload; only one bounded restoration is attempted
 from __future__ import annotations
 import asyncio
 import math
+import time
 from homeassistant.helpers.storage import Store
 from .cycle_monitor import binary_state, cycle_source
 from .cycle_flow_assist import recent_short_ch_evidence
@@ -50,6 +51,12 @@ class FlowTemperatureController:
         self.cycle_assist_status = "no_confirmed_short_ch"
         self.cycle_assist_evidence = recent_short_ch_evidence(())
         self.cycle_assist_active = False
+        # A timed-out EMS write can arrive after Home Assistant reports the
+        # baseline again. Only release an uncertain journal after five minutes
+        # of continuously observed, DHW-safe baseline readings.
+        self.uncertain_baseline_since = None
+        self.uncertain_recovery_seconds = 300
+        self.uncertain_recovery_observations = 0
 
     async def initialize(self):
         try:
@@ -135,21 +142,42 @@ class FlowTemperatureController:
             return False
         return False
 
-    async def restore(self):
+    async def restore(self, now=None):
         if not self.record:
+            self.uncertain_baseline_since = None
+            self.uncertain_recovery_observations = 0
             return True
         r = self.record
         reading = self.read(r['entity'])
         if reading is None or not self.safe_dhw():
+            self.uncertain_baseline_since = None
+            self.uncertain_recovery_observations = 0
             self.status = 'restore_pending_unavailable_or_DHW'
             return False
         current = reading[0]
         if abs(current-r['baseline']) < 0.01:
             if r.get('write_uncertain'):
-                self.status = 'write_failed_waiting_for_possible_late_readback'
-                return False
+                observed_at = float(now) if now is not None else time.monotonic()
+                if (self.uncertain_baseline_since is None
+                        or observed_at < self.uncertain_baseline_since):
+                    self.uncertain_baseline_since = observed_at
+                    self.uncertain_recovery_observations = 0
+                self.uncertain_recovery_observations += 1
+                if (self.uncertain_recovery_observations < 2
+                        or observed_at - self.uncertain_baseline_since
+                        < self.uncertain_recovery_seconds):
+                    self.status = 'uncertain_write_baseline_observation'
+                    return False
+                # No new write. The boiler was continuously confirmed at
+                # the captured baseline for longer than HT3 command expiry,
+                # and the DHW safety signals are known safe.
             await self.clear()
+            self.uncertain_baseline_since = None
+            self.uncertain_recovery_observations = 0
             return True
+        # Any late/stale reduced setpoint resets the full observation window.
+        self.uncertain_baseline_since = None
+        self.uncertain_recovery_observations = 0
         if all(abs(current-v) >= 0.01 for v in (r['selected'], r.get('previous', r['selected']))):
             # The Highflow can temporarily report 53/85C during DHW work.
             # Don't overwrite or relinquish a known-safe baseline on a
@@ -184,6 +212,7 @@ class FlowTemperatureController:
             if self.closed:
                 return
             ctrl = self.ctrl
+            self.cycle_assist_active = False
             enabled = ctrl.settings.get('flow_temperature_enabled', False)
             entity = ctrl.settings.get('flow_temperature_entity')
             reading = self.read(entity)
@@ -191,9 +220,15 @@ class FlowTemperatureController:
             state = ctrl.hass.states.get('sensor.boiler_curflowtemp')
             self.flow = finite(state.state) if state else None
             if self.recovering or not enabled or self.fault:
-                if await self.restore():
+                restored = await self.restore(now)
+                if restored:
                     self.recovering = False
-                self.status = self.fault or ('disabled' if not enabled else 'restart_recovery')
+                    self.status = self.fault or ('disabled' if not enabled else 'restart_recovery_complete')
+                elif self.fault:
+                    self.status = self.fault
+                # Preserve the specific restore() reason (including an
+                # uncertain-write observation) instead of overwriting it
+                # with the generic restart_recovery status every tick.
                 return
             if not reading:
                 self.candidate = None
