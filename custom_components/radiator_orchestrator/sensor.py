@@ -18,7 +18,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entities.extend(RoomDemandNumericSensor(ctrl, key) for key in ("active", "primary", "weighted", "responsive", "reported", "ineffective"))
     entities.extend(RoomTRVResponseSensor(ctrl, name) for name in ctrl.rooms)
     entities.extend(HeatFlowPerformanceMeterSensor(ctrl, key) for key in (
-        "demand_hours", "trv_commands", "quiet_deferrals"))
+        "demand_hours", "trv_commands", "quiet_deferrals",
+        "quiet_episodes", "flow_assist_activations",
+        "flow_assist_eligible_hours", "flow_assist_selected_hours"))
     entities.append(CHCycleLastDurationSensor(ctrl))
     entities.append(CHCyclePerformanceSensor(ctrl))
     entities.extend(CHCycleObservationSensor(ctrl, key) for key in (
@@ -59,11 +61,16 @@ class HeatFlowPerformanceMeterSensor(HeatFlowEntity, SensorEntity):
             "demand_hours": "Heating Demand Hours Total",
             "trv_commands": "TRV Setpoint Commands Total",
             "quiet_deferrals": "Quiet Night TRV Deferred Updates Total",
+            "quiet_episodes": "Quiet Night TRV Deferred Episodes Total",
+            "flow_assist_activations": "Cycle Aware CH Flow Activations Total",
+            "flow_assist_eligible_hours": "Cycle Aware Flow Eligible Hours Total",
+            "flow_assist_selected_hours": "Cycle Aware Reduced Setpoint Hours Total",
         }
         self._attr_name = names[key]
         self._attr_unique_id = f"{ctrl.entry.entry_id}_persistent_{key}"
         self._attr_icon = "mdi:chart-timeline-variant"
-        if key == "demand_hours":
+        if key in ("demand_hours", "flow_assist_eligible_hours",
+                   "flow_assist_selected_hours"):
             self._attr_native_unit_of_measurement = "h"
 
     async def async_added_to_hass(self):
@@ -76,7 +83,15 @@ class HeatFlowPerformanceMeterSensor(HeatFlowEntity, SensorEntity):
             return round(p.heating_demand_seconds / 3600, 4)
         if self.key == "trv_commands":
             return p.trv_commands
-        return p.quiet_deferrals
+        if self.key == "quiet_deferrals":
+            return p.quiet_deferrals
+        if self.key == "quiet_episodes":
+            return p.quiet_episodes
+        if self.key == "flow_assist_activations":
+            return p.flow_assist_activations
+        if self.key == "flow_assist_eligible_hours":
+            return round(p.flow_assist_eligible_seconds / 3600, 4)
+        return round(p.flow_assist_selected_seconds / 3600, 4)
 
     @property
     def extra_state_attributes(self):
@@ -92,6 +107,15 @@ class HeatFlowPerformanceMeterSensor(HeatFlowEntity, SensorEntity):
             result["per_room"] = dict(p.trv_commands_by_room)
         elif self.key == "quiet_deferrals":
             result["per_room"] = dict(p.quiet_deferrals_by_room)
+            result["note"] = "Legacy per-evaluation deferral count; not independent valve movements"
+        elif self.key == "quiet_episodes":
+            result["per_room"] = dict(p.quiet_episodes_by_room)
+            result["note"] = "New distinct deferred setpoint episodes, not confirmed motor movement"
+        elif self.key.startswith("flow_assist"):
+            result["last_activation_utc"] = p.last_flow_assist_activation
+            result["note"] = (
+                "Cycle-aware CH flow setpoint decisions, not verified fuel savings"
+            )
         return result
 
 
@@ -555,6 +579,10 @@ class StatusSensor(HeatFlowEntity, SensorEntity):
             "trv_compensation_status": r.trv_compensation_status,
             "quiet_night_trv_enabled": bool(r.conf.get("quiet_night_trv_updates", True)) if r.conf.get("room_type") == "bedroom" else False,
             "quiet_night_trv_deferred_writes_since_reload": r.quiet_night_deferred_writes,
+            "quiet_night_trv_distinct_episodes_since_reload": r.quiet_night_deferred_episodes,
+            "morning_readiness_error_c": self.ctrl.learning.get(name, {}).get("morning_readiness_error_c"),
+            "morning_readiness_last_date": self.ctrl.learning.get(name, {}).get("morning_readiness_date"),
+            "morning_extra_lead_minutes": self.ctrl.learning.get(name, {}).get("morning_miss_minutes", 0),
             "quiet_night_trv_last_reason": r.quiet_night_last_reason,
             "linked_rooms_occupied": list(r.linked_occupied),
             "linked_bedrooms_occupied": list(r.linked_occupied),
@@ -644,6 +672,11 @@ class RoomReasonSensor(HeatFlowEntity, SensorEntity):
             "sensor_dropout_grace_remaining_seconds": room.sensor_grace_remaining_seconds,
             "sensor_dropout_grace_active": bool(room.sensor_grace_reason),
             "scheduled_phase": room.schedule_phase,
+            "morning_readiness_error_c": self.ctrl.learning.get(self.room_name, {}).get("morning_readiness_error_c"),
+            "morning_readiness_last_date": self.ctrl.learning.get(self.room_name, {}).get("morning_readiness_date"),
+            "morning_readiness_status": self.ctrl.learning.get(self.room_name, {}).get("morning_readiness_status"),
+            "morning_extra_lead_minutes": self.ctrl.learning.get(self.room_name, {}).get("morning_miss_minutes", 0),
+            "quiet_night_trv_distinct_episodes_since_reload": room.quiet_night_deferred_episodes,
             "early_occupancy_heating_enabled": bool(room.conf.get(
                 "early_occupancy_heating", room.conf.get("room_type", "living") in ("living", "bathroom"))),
             "target_reason": room.target_reason,
@@ -997,5 +1030,14 @@ class FlowTemperatureStatusSensor(HeatFlowEntity, SensorEntity):
                 "cycle_assist_active": m.cycle_assist_active,
                 "cycle_assist_status": m.cycle_assist_status,
                 "cycle_evidence": dict(m.cycle_assist_evidence),
+                "uncertain_recovery_elapsed_seconds": (
+                    round(time.monotonic() - m.uncertain_baseline_since, 1)
+                    if m.uncertain_baseline_since is not None else None
+                ),
+                "uncertain_recovery_required_seconds": m.uncertain_recovery_seconds,
+                "uncertain_recovery_observations": m.uncertain_recovery_observations,
+                "cycle_assist_persistent_activation_total": self.ctrl.performance.flow_assist_activations,
+                "cycle_assist_selected_flow_hours_total": round(
+                    self.ctrl.performance.flow_assist_selected_seconds / 3600, 4),
                 "dhw_gate_reason": m.dhw_gate_reason,
                 "selected_entity": self.ctrl.settings.get("flow_temperature_entity")}
