@@ -75,6 +75,8 @@ class Room:
     trv_smoothing_deferrals: int = 0
     trv_last_write_decision: str = "not_evaluated"
     quiet_night_deferred_writes: int = 0
+    quiet_night_deferred_episodes: int = 0
+    quiet_defer_key: tuple | None = None
     quiet_night_last_reason: str = "not_evaluated"
     morning_preheat_minutes: int = 0
     morning_preheat_method: str = "not_applicable"
@@ -355,6 +357,7 @@ class HeatingController:
             try:
                 await self.flow_temperature.evaluate(
                     now, protected=self._last_flow_protected)
+                self._observe_flow_performance(now)
             except Exception:
                 self.flow_temperature.fault = "renewal_controller_error"
                 self.flow_temperature.status = "renewal_controller_error"
@@ -651,10 +654,94 @@ class HeatingController:
             return
         old = self.learning.get(name, {})
         self.learning[name] = {
+            **old,  # keep morning-readiness learning while heating-rate EMA updates
             "rate": round((0.8 * old["rate"] + 0.2 * rate) if "rate" in old else rate, 3),
             "outside": round((0.8 * old["outside"] + 0.2 * outside) if "outside" in old else outside, 2),
             "samples": min(5000, int(old.get("samples", 0)) + 1),
         }
+
+    def _record_morning_readiness(self):
+        """Learn a bounded lead-time correction from authorised morning rooms.
+
+        Only one observation per room/local date, during the first 10 minutes
+        after scheduled rise. This is feedback, not a boiler control decision.
+        """
+        if (not self.settings.get("enable_schedule", False)
+                or not self.house_present or self.away
+                or self.holiday_active or self.summer):
+            return False
+        local = dt_util.now()
+        minute = local.hour * 60 + local.minute
+        if not 0 <= minute - self._rising_minute() <= 10:
+            return False
+        changed = False
+        for room in self.rooms.values():
+            conf = room.conf
+            if room.mode == "off" or room.measured is None:
+                continue
+            configured = bool(conf.get("morning_preheat", False))
+            linked = (conf.get("room_type") == "bathroom"
+                      and bool(conf.get("linked_morning_preheat", False)))
+            authorised = (
+                configured and room.morning_preheat_status == "active_morning_hold"
+            ) or (linked and room.target_reason == "linked_morning_hold")
+            if not authorised:
+                continue
+            if room.blocked_reason in ("window_open", "window_unavailable",
+                                       "temperature_unavailable"):
+                continue
+            name = conf["name"]
+            record = dict(self.learning.get(name, {}))
+            today = local.date().isoformat()
+            if record.get("morning_readiness_date") == today:
+                continue
+            goal = (self._bathroom_morning_target() if linked
+                    else self._morning_target(room))
+            error = round(goal - room.measured, 2)
+            old = max(0, min(45, int(record.get("morning_miss_minutes", 0))))
+            if error > 0.5:
+                new = min(45, old + min(12, max(5, round(error * 7))))
+                reason = "below_target_at_rise"
+            elif error < -0.3:
+                new = max(0, old - 3)
+                reason = "comfort_met_early"
+            else:
+                new = old
+                reason = "comfort_near_target"
+            record.update(
+                morning_miss_minutes=new,
+                morning_readiness_date=today,
+                morning_readiness_error_c=error,
+                morning_readiness_status=reason,
+            )
+            self.learning[name] = record
+            changed = True
+            self._history_event(
+                "morning_readiness",
+                f"{name}: {reason}; error {error:+.2f} °C; lead correction {new} min",
+                room=name,
+                details={"error_c": error, "correction_minutes": new},
+            )
+        return changed
+
+    def _observe_flow_performance(self, now):
+        """Observe cycle-aware selected-flow activity without changing EMS."""
+        m = self.flow_temperature
+        record = m.record or {}
+        selected = bool(
+            m.cycle_assist_active and not m.recovering and not m.fault
+            and record.get("selected") is not None
+            and m.baseline is not None
+            and record["selected"] < m.baseline
+            and m.actual is not None
+            and abs(m.actual - record["selected"]) <= 0.1
+            and m.status in (
+                "modulating", "modulating_renewed", "modulating_waiting_renewal"
+            )
+        )
+        self.performance.observe_flow(
+            now, eligible=m.cycle_assist_active, selected=selected,
+        )
 
     def _holiday_window(self):
         """Return (on_holiday, warming_before_return, holding_for_arrival).
@@ -809,7 +896,8 @@ class HeatingController:
         authorised &= self.house_present and not self.away and not self.holiday_active and not self.summer
         target = self._bathroom_morning_target()
         allowance, method = preheat_allowance(conf, room.measured, target, outside,
-            self.learning.get(conf["name"]), float(self.settings.get("preheat_reference_c", 15)))
+            self.learning.get(conf["name"]), float(self.settings.get("preheat_reference_c", 15)),
+            morning=True)
         room.linked_preheat_minutes = allowance
         room.linked_preheat_method = method
         window = morning_window(minute_now, self._rising_minute(), allowance,
@@ -859,6 +947,7 @@ class HeatingController:
             estimated_conf, room.measured, target, outside,
             self.learning.get(conf["name"]),
             float(self.settings.get("preheat_reference_c", 15)),
+            morning=True,
         )
         room.morning_preheat_minutes = allowance
         room.morning_preheat_method = method
@@ -1488,6 +1577,7 @@ class HeatingController:
             try:
                 await self.flow_temperature.evaluate(
                     now, protected=self._last_flow_protected)
+                self._observe_flow_performance(now)
             except Exception:
                 self.flow_temperature.fault = "controller_error"
                 self.flow_temperature.status = "controller_error"
@@ -1509,8 +1599,11 @@ class HeatingController:
                     )
             except Exception:
                 _LOGGER.exception("EMS monitoring failed; heating control unaffected")
+            readiness_changed = self._record_morning_readiness()
             self._record_changes()
             await self._save_history_if_due(now)
+            if readiness_changed:
+                await self.save()
             try:
                 await self.performance.flush_if_due(now)
             except Exception:
@@ -1527,16 +1620,19 @@ class HeatingController:
         room.quiet_night_last_reason = "not_applicable"
         state = self.hass.states.get(trv)
         if state is None or state.state in ("unknown","unavailable"):
+            room.quiet_defer_key = None
             return
         reported = state.attributes.get("temperature")
         room.trv_step_c = command_step(state)
         commanded = quantize_target(
             target, state, opening_margin=bool(room.trv_compensation_applied))
         if commanded is None:
+            room.quiet_defer_key = None
             room.trv_last_write_decision = "invalid_trv_setpoint_metadata"
             return
         room.trv_quantized_target = commanded
         if reported_matches(commanded, reported, room.trv_step_c):
+            room.quiet_defer_key = None
             room.trv_last_write_decision = "device_step_already_reported"
             if abs(target - commanded) >= 0.2:
                 room.trv_step_aligned_skips += 1
@@ -1574,8 +1670,17 @@ class HeatingController:
                 if deferred:
                     room.trv_last_write_decision = "overnight_quiet_deferred"
                     room.quiet_night_deferred_writes += 1
+                    key = (commanded, reason)
+                    if room.quiet_defer_key != key:
+                        room.quiet_night_deferred_episodes += 1
+                        self.performance.quiet_episode(room.conf["name"])
+                    room.quiet_defer_key = key
+                    # Legacy evaluation count retained for continuity.
                     self.performance.deferred_trv(room.conf["name"])
                     return
+        # Any non-deferred iteration ends the previous episode. The next
+        # occurrence is counted separately only if the intent recurs.
+        room.quiet_defer_key = None
         # Only suppress small PID nudges when an already-open valve is
         # adequately opening and the room is nearly at its comfort target.
         # Manual comfort, preheats, cold rooms, initial opening and closure
