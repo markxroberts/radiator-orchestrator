@@ -137,3 +137,39 @@ async def test_persistent_cycle_aware_flow_eligible_is_distinct_from_selected(co
     assert p2.flow_assist_eligible_seconds == 120
     assert p2.flow_assist_selected_seconds == 100
     assert p2.last_flow_assist_activation is not None
+
+
+
+@pytest.mark.asyncio
+async def test_flow_metrics_failure_cannot_disable_boiler_flow_controller(house, monkeypatch):
+    ha, settings, rooms, clock, make = house
+    ctrl = make()
+
+    def broken(_):
+        raise RuntimeError("read-only Recorder meter failed")
+
+    monkeypatch.setattr(ctrl, "_observe_flow_performance", broken)
+    await ctrl.async_evaluate()
+    assert ctrl.flow_temperature.fault is None
+    await ctrl.async_renew_ems_requests(None)
+    assert ctrl.flow_temperature.fault is None
+
+
+@pytest.mark.asyncio
+async def test_readiness_storage_failure_does_not_block_real_heat_call(house):
+    ha, settings, rooms, clock, make = house
+    clock[0] = datetime(2026, 10, 12, 6, 30, tzinfo=ZoneInfo("Europe/London"))
+    rooms[0].update(morning_preheat=True, morning_allow_boiler=True,
+                    occupancy="input_boolean.bed_a")
+    ha.states.set("input_boolean.bed_a", "on")
+    ha.states.set("sensor.bed_a", "17")
+    ctrl = make()
+
+    async def broken_save(_data):
+        raise OSError("readiness diagnostics storage unavailable")
+
+    ctrl.store.async_save = broken_save
+    await ctrl.async_evaluate()
+    assert ctrl.rooms["bed_a"].demand
+    assert ctrl.boiler_requested
+    assert ha.states.get("switch.boiler").state == "on"
